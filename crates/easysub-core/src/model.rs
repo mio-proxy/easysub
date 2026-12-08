@@ -166,3 +166,22 @@ pub enum RuleBehavior {
     Domain,
     IpCidr,
 }
+
+/// Parses bandwidth values such as `"100"`, `"100 Mbps"`, or `"1 Gbps"` into Mbps.
+pub(crate) fn parse_bandwidth_mbps(value: &str) -> Option<u32> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(mbps) = trimmed.parse::<u32>() {
+        return Some(mbps);
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(num) = lower.strip_suffix("mbps") {
+        return num.trim().parse::<u32>().ok();
+    }
+    if let Some(num) = lower.strip_suffix("gbps") {
+        return num.trim().parse::<u32>().ok()?.checked_mul(1000);
+    }
+    None
+}

@@ -527,6 +527,22 @@ fn normalize_port_range(value: &str) -> Option<String> {
     Some(normalized)
 }
 
+fn format_singbox_server_ports(ports: &str) -> Vec<String> {
+    ports
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .filter_map(|entry| {
+            if entry.contains(':') || entry.contains('-') {
+                normalize_port_range(entry)
+            } else {
+                let port = entry.parse::<u16>().ok().filter(|&p| p > 0)?;
+                Some(format!("{port}:{port}"))
+            }
+        })
+        .collect()
+}
+
 fn finish_rule(rule: &mut Map<String, Value>, outbound: &str) {
     rule.insert("action".into(), "route".into());
     rule.insert("outbound".into(), outbound.into());
@@ -621,6 +637,11 @@ fn proxy_value(proxy: &Proxy) -> Value {
         ProxyKind::Hysteria2 => {
             insert(&mut object, "type", "hysteria2");
             insert(&mut object, "password", &proxy.password);
+            let server_ports = format_singbox_server_ports(&proxy.ports);
+            if !server_ports.is_empty() {
+                object.remove("server_port");
+                object.insert("server_ports".into(), json!(server_ports));
+            }
             if !proxy.obfs.is_empty() {
                 object.insert(
                     "obfs".into(),
@@ -909,6 +930,30 @@ mod tests {
             .unwrap();
         assert_eq!(tuic["heartbeat"], "10s");
         assert_eq!(hysteria["hop_interval"], "30s");
+        assert!(hysteria.get("server_ports").is_none());
+        assert_eq!(hysteria["server_port"], 443);
+
+        let mut hopping = Proxy::new(ProxyKind::Hysteria2, "hy-hop.example".into(), 443);
+        hopping.name = "hy-hop".into();
+        hopping.password = "secret".into();
+        hopping.ports = "443,20000-30000".into();
+        hopping.hop_interval = Some(30);
+        hopping.up_mbps = Some(100);
+        hopping.down_mbps = Some(200);
+        hopping.tls = true;
+        let output = to_singbox(&[hopping], false, false).unwrap();
+        let config: Value = serde_json::from_str(&output).unwrap();
+        let outbound = config["outbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|outbound| outbound["tag"] == "hy-hop")
+            .unwrap();
+        assert!(outbound.get("server_port").is_none());
+        assert_eq!(outbound["server_ports"], json!(["443:443", "20000:30000"]));
+        assert_eq!(outbound["hop_interval"], "30s");
+        assert_eq!(outbound["up_mbps"], 100);
+        assert_eq!(outbound["down_mbps"], 200);
     }
 
     #[test]

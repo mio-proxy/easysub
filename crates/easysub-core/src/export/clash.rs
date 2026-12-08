@@ -843,8 +843,12 @@ fn proxy_value(proxy: &Proxy) -> Value {
             insert_nonempty(&mut object, "obfs", &proxy.obfs);
             insert_nonempty(&mut object, "obfs-password", &proxy.obfs_password);
             insert_nonempty(&mut object, "ports", &proxy.ports);
-            insert_option(&mut object, "up", proxy.up_mbps);
-            insert_option(&mut object, "down", proxy.down_mbps);
+            if let Some(up) = proxy.up_mbps {
+                insert(&mut object, "up", &format!("{up} Mbps"));
+            }
+            if let Some(down) = proxy.down_mbps {
+                insert(&mut object, "down", &format!("{down} Mbps"));
+            }
             insert_nonempty(&mut object, "ca", &proxy.ca);
             insert_nonempty(&mut object, "ca-str", &proxy.ca_str);
             insert_option(&mut object, "cwnd", proxy.cwnd);
@@ -1323,5 +1327,41 @@ mod tests {
             config["rule-providers"]["geosite_google"]["url"],
             "https://rules.example/google.mrs"
         );
+    }
+
+    #[test]
+    fn exports_hysteria2_with_optional_ports_and_mbps_strings() {
+        let mut single = Proxy::new(ProxyKind::Hysteria2, "gcloud.bvps.eu.org".into(), 37838);
+        single.name = "gcloud-hy2".into();
+        single.password = "secret".into();
+        single.tls = true;
+        single.server_name = "gcloud.bvps.eu.org".into();
+        single.skip_cert_verify = Some(false);
+
+        let mut hopping = Proxy::new(ProxyKind::Hysteria2, "hy.example".into(), 443);
+        hopping.name = "hy-hop".into();
+        hopping.password = "user:pass".into();
+        hopping.ports = "20000-30000".into();
+        hopping.up_mbps = Some(100);
+        hopping.down_mbps = Some(200);
+        hopping.hop_interval = Some(30);
+        hopping.tls = true;
+
+        let output = to_clash(&[single, hopping], false, false).unwrap();
+        let config: Value = serde_yaml::from_str(&output).unwrap();
+        let proxies = config["proxies"].as_array().unwrap();
+
+        assert_eq!(proxies[0]["type"], "hysteria2");
+        assert_eq!(proxies[0]["port"], 37838);
+        assert_eq!(proxies[0]["sni"], "gcloud.bvps.eu.org");
+        assert_eq!(proxies[0]["skip-cert-verify"], false);
+        assert!(proxies[0].get("ports").is_none());
+        assert!(proxies[0].get("up").is_none());
+        assert!(proxies[0].get("down").is_none());
+
+        assert_eq!(proxies[1]["ports"], "20000-30000");
+        assert_eq!(proxies[1]["up"], "100 Mbps");
+        assert_eq!(proxies[1]["down"], "200 Mbps");
+        assert_eq!(proxies[1]["hop-interval"], 30);
     }
 }

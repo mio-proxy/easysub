@@ -470,7 +470,20 @@ fn parse_url_proxy(input: &str, kind: ProxyKind) -> Result<Proxy> {
                 "tls" | "reality" | "xtls"
             );
         }
-        ProxyKind::Trojan | ProxyKind::Hysteria2 | ProxyKind::Anytls => {
+        ProxyKind::Hysteria2 => {
+            let username = std::mem::take(&mut proxy.username);
+            if !username.is_empty() && !proxy.password.is_empty() {
+                proxy.password = format!("{username}:{}", proxy.password);
+            } else if proxy.password.is_empty() {
+                proxy.password = if username.is_empty() {
+                    value(&query, &["password", "auth"])
+                } else {
+                    username
+                };
+            }
+            proxy.tls = true;
+        }
+        ProxyKind::Trojan | ProxyKind::Anytls => {
             if proxy.password.is_empty() {
                 proxy.password = if proxy.username.is_empty() {
                     value(&query, &["password", "auth"])
@@ -548,11 +561,11 @@ fn parse_url_proxy(input: &str, kind: ProxyKind) -> Result<Proxy> {
         .collect();
     proxy.skip_cert_verify = parse_bool(&value(&query, &["insecure", "allowInsecure"]));
     proxy.tcp_fast_open = parse_bool(&value(&query, &["tfo", "fast_open"]));
-    proxy.up_mbps = parse_u32(&value(&query, &["upmbps", "up"]));
-    proxy.down_mbps = parse_u32(&value(&query, &["downmbps", "down"]));
+    proxy.up_mbps = crate::model::parse_bandwidth_mbps(&value(&query, &["upmbps", "up"]));
+    proxy.down_mbps = crate::model::parse_bandwidth_mbps(&value(&query, &["downmbps", "down"]));
     proxy.group = value(&query, &["group"]);
     if kind == ProxyKind::Hysteria2 {
-        proxy.ports = non_empty(value(&query, &["ports", "mport"]), &proxy.port.to_string());
+        proxy.ports = value(&query, &["ports", "mport"]);
         proxy.ca = value(&query, &["ca"]);
         proxy.ca_str = value(&query, &["ca_str"]);
         proxy.cwnd = parse_u32(&value(&query, &["cwnd"]));
@@ -785,6 +798,26 @@ mod tests {
         assert_eq!(hysteria.ca_str, "certificate");
         assert_eq!(hysteria.cwnd, Some(64));
         assert_eq!(hysteria.hop_interval, Some(30));
+
+        let single_port = parse_node(
+            "hysteria2://be0dd99f-572d-4714-ae7b-8db9a62219f4@gcloud.bvps.eu.org:37838?insecure=0&sni=gcloud.bvps.eu.org#gcloud.bvps.eu.org_hy2",
+            0,
+        )
+        .unwrap();
+        assert_eq!(single_port.ports, "");
+        assert_eq!(single_port.password, "be0dd99f-572d-4714-ae7b-8db9a62219f4");
+        assert_eq!(single_port.server_name, "gcloud.bvps.eu.org");
+        assert_eq!(single_port.skip_cert_verify, Some(false));
+
+        let userpass = parse_node(
+            "hysteria2://user:pass@hy.example:443?up=100Mbps&down=1Gbps#hy2-userpass",
+            0,
+        )
+        .unwrap();
+        assert_eq!(userpass.password, "user:pass");
+        assert_eq!(userpass.up_mbps, Some(100));
+        assert_eq!(userpass.down_mbps, Some(1000));
+        assert_eq!(userpass.ports, "");
     }
 
     #[test]

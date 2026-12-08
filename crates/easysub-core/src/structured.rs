@@ -280,8 +280,13 @@ fn parse_proxy(object: &Map<String, Value>, group_id: u32) -> Option<Proxy> {
         text(object, &["server"]),
         &peer.map_or_else(String::new, |peer| text(peer, &["address"])),
     );
+    let ports_value = non_empty(
+        text(object, &["ports"]),
+        &format_clash_ports_from_server_ports(&string_list(object, &["server_ports"])),
+    );
     let port = number_u16(object, &["port", "server_port"])
-        .or_else(|| peer.and_then(|peer| number_u16(peer, &["port"])))?;
+        .or_else(|| peer.and_then(|peer| number_u16(peer, &["port"])))
+        .or_else(|| (kind == ProxyKind::Hysteria2).then(|| first_port_in_spec(&ports_value)).flatten())?;
     if server.is_empty() || port == 0 {
         return None;
     }
@@ -325,11 +330,11 @@ fn parse_proxy(object: &Map<String, Value>, group_id: u32) -> Option<Proxy> {
     proxy.congestion_control = text(object, &["congestion-controller", "congestion_control"]);
     proxy.udp_relay_mode = text(object, &["udp-relay-mode", "udp_relay_mode"]);
     proxy.heartbeat_interval = text(object, &["heartbeat-interval", "heartbeat"]);
-    proxy.up_mbps = number_u32(object, &["up", "up_mbps"]);
-    proxy.down_mbps = number_u32(object, &["down", "down_mbps"]);
+    proxy.up_mbps = bandwidth_mbps(object, &["up", "up_mbps"]);
+    proxy.down_mbps = bandwidth_mbps(object, &["down", "down_mbps"]);
     proxy.obfs = text(object, &["obfs"]);
     proxy.obfs_password = text(object, &["obfs-password", "obfs_password"]);
-    proxy.ports = text(object, &["ports"]);
+    proxy.ports = ports_value;
     proxy.ca = text(object, &["ca"]);
     proxy.ca_str = text(object, &["ca-str", "ca_str"]);
     proxy.cwnd = number_u32(object, &["cwnd"]);
@@ -515,6 +520,52 @@ fn number_u64(object: &Map<String, Value>, keys: &[&str]) -> Option<u64> {
     })
 }
 
+fn bandwidth_mbps(object: &Map<String, Value>, keys: &[&str]) -> Option<u32> {
+    keys.iter().find_map(|key| match object.get(*key)? {
+        Value::Number(value) => value.as_u64().and_then(|v| v.try_into().ok()),
+        Value::String(value) => crate::model::parse_bandwidth_mbps(value),
+        _ => None,
+    })
+}
+
+fn format_clash_ports_from_server_ports(server_ports: &[String]) -> String {
+    server_ports
+        .iter()
+        .filter_map(|entry| {
+            let trimmed = entry.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            if let Some((start, end)) = trimmed.split_once(':') {
+                let start = start.trim();
+                let end = end.trim();
+                if start == end && !start.is_empty() {
+                    Some(start.to_owned())
+                } else {
+                    Some(format!("{start}-{end}"))
+                }
+            } else {
+                Some(trimmed.to_owned())
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn first_port_in_spec(spec: &str) -> Option<u16> {
+    spec.split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .find_map(|item| {
+            let head = item
+                .split([':', '-'])
+                .next()
+                .map(str::trim)
+                .unwrap_or_default();
+            head.parse::<u16>().ok().filter(|&p| p > 0)
+        })
+}
+
 fn duration_seconds(object: &Map<String, Value>, keys: &[&str]) -> Option<u32> {
     let value = text(object, keys);
     if let Ok(seconds) = value.parse() {
@@ -569,6 +620,8 @@ fn byte_list(object: &Map<String, Value>, keys: &[&str]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use crate::export::{to_clash, to_singbox};
 
     use super::*;
@@ -706,5 +759,70 @@ GLOBAL = select, ss, vmess, trojan
         assert_eq!(nodes[2].skip_cert_verify, Some(true));
         assert_eq!(nodes[3].snell_version, Some(3));
         assert!(nodes.iter().all(|node| node.group_id == 9));
+    }
+
+    #[test]
+    fn parses_clash_and_singbox_hysteria2_ports_and_bandwidth() {
+        let clash_nodes = parse_subscription(
+            r#"
+proxies:
+  - name: hy-clash
+    type: hysteria2
+    server: hy.example
+    port: 443
+    ports: "20000-30000"
+    up: "100 Mbps"
+    down: "200 Mbps"
+    password: secret
+    sni: hy.example
+"#,
+            1,
+        )
+        .unwrap();
+        assert_eq!(clash_nodes.len(), 1);
+        assert_eq!(clash_nodes[0].ports, "20000-30000");
+        assert_eq!(clash_nodes[0].up_mbps, Some(100));
+        assert_eq!(clash_nodes[0].down_mbps, Some(200));
+
+        let singbox_nodes = parse_subscription(
+            r#"{
+  "outbounds": [{
+    "type": "hysteria2",
+    "tag": "hy-sb",
+    "server": "hy.example",
+    "server_ports": ["443:443", "20000:30000"],
+    "hop_interval": "30s",
+    "up_mbps": 100,
+    "down_mbps": 200,
+    "password": "secret",
+    "tls": {"enabled": true, "server_name": "hy.example"}
+  }]
+}"#,
+            2,
+        )
+        .unwrap();
+        assert_eq!(singbox_nodes.len(), 1);
+        assert_eq!(singbox_nodes[0].port, 443);
+        assert_eq!(singbox_nodes[0].ports, "443,20000-30000");
+        assert_eq!(singbox_nodes[0].up_mbps, Some(100));
+        assert_eq!(singbox_nodes[0].down_mbps, Some(200));
+        assert_eq!(singbox_nodes[0].hop_interval, Some(30));
+
+        let sb_json = to_singbox(&clash_nodes, false, false).unwrap();
+        let sb_val: Value = serde_json::from_str(&sb_json).unwrap();
+        let sb_hy = sb_val["outbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["tag"] == "hy-clash")
+            .unwrap();
+        assert!(sb_hy.get("server_port").is_none());
+        assert_eq!(sb_hy["server_ports"], json!(["20000:30000"]));
+
+        let clash_yaml = to_clash(&singbox_nodes, false, false).unwrap();
+        let clash_val: Value = serde_yaml::from_str(&clash_yaml).unwrap();
+        assert_eq!(clash_val["proxies"][0]["ports"], "443,20000-30000");
+        assert_eq!(clash_val["proxies"][0]["up"], "100 Mbps");
+        assert_eq!(clash_val["proxies"][0]["down"], "200 Mbps");
     }
 }
