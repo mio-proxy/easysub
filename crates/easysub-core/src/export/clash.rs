@@ -96,7 +96,10 @@ pub fn to_clash_full_with_options(
     ruleset_options: &ClashRulesetOptions,
 ) -> Result<String> {
     let nodes = prepare_nodes(nodes, append_type, sort);
-    let proxies: Vec<Value> = nodes.iter().map(easysub_codec::export::clash_proxy_value).collect();
+    let proxies: Vec<Value> = nodes
+        .iter()
+        .map(easysub_codec::export::clash_proxy_value)
+        .collect();
     let names: Vec<Value> = nodes
         .iter()
         .map(|node| Value::String(node.name.clone()))

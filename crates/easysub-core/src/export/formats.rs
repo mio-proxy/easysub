@@ -44,6 +44,7 @@ pub fn to_v2ray_json(nodes: &[Proxy], append_type: bool, sort: bool) -> String {
     proxies_to_v2ray_json(&nodes)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn to_surge_full(
     nodes: &[Proxy],
     groups: &[ProxyGroup],
@@ -63,7 +64,9 @@ pub fn to_surge_full(
     let mut out = String::new();
     out.push_str("[General]\n");
     out.push_str("loglevel = notify\n");
-    out.push_str("skip-proxy = 127.0.0.1, 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, localhost, *.local\n\n");
+    out.push_str(
+        "skip-proxy = 127.0.0.1, 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, localhost, *.local\n\n",
+    );
     out.push_str("[Proxy]\n");
     out.push_str("DIRECT = direct\n");
     out.push_str("REJECT = reject\n");
@@ -101,7 +104,11 @@ pub fn to_surge_full(
                     tail.push_str(&format!(", tolerance={}", g.tolerance));
                 }
             }
-            out.push_str(&format!("{} = {kind}, {}{tail}\n", g.name, members.join(", ")));
+            out.push_str(&format!(
+                "{} = {kind}, {}{tail}\n",
+                g.name,
+                members.join(", ")
+            ));
         }
     }
 
@@ -167,7 +174,11 @@ pub fn to_quanx_full(
             if kind == "url-latency-benchmark" && g.interval > 0 {
                 tail.push_str(&format!(", check-interval={}", g.interval));
             }
-            out.push_str(&format!("{kind}={}, {}{tail}\n", g.name, members.join(", ")));
+            out.push_str(&format!(
+                "{kind}={}, {}{tail}\n",
+                g.name,
+                members.join(", ")
+            ));
         }
     }
 
@@ -250,7 +261,11 @@ pub fn to_loon_full(
                     tail.push_str(&format!(", interval={}", g.interval));
                 }
             }
-            out.push_str(&format!("{} = {kind}, {}{tail}\n", g.name, members.join(", ")));
+            out.push_str(&format!(
+                "{} = {kind}, {}{tail}\n",
+                g.name,
+                members.join(", ")
+            ));
         }
     }
 

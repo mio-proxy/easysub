@@ -298,7 +298,10 @@ pub fn parse_ssd(input: &str, group_id: u32) -> Result<Vec<Proxy>> {
     let airport = json_string(&root, "airport");
     let default_port = root
         .get("port")
-        .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+        .and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+        })
         .unwrap_or(0) as u16;
     let default_method = json_string(&root, "encryption");
     let default_password = json_string(&root, "password");
@@ -314,7 +317,10 @@ pub fn parse_ssd(input: &str, group_id: u32) -> Result<Vec<Proxy>> {
         let server = json_string(srv, "server").trim().to_owned();
         let port = srv
             .get("port")
-            .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+            .and_then(|v| {
+                v.as_u64()
+                    .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+            })
             .map(|p| p as u16)
             .filter(|&p| p > 0)
             .unwrap_or(default_port);
@@ -337,7 +343,9 @@ pub fn parse_ssd(input: &str, group_id: u32) -> Result<Vec<Proxy>> {
         nodes.push(proxy);
     }
     if nodes.is_empty() {
-        return Err(CodecError::BadRequest("SSD payload contains no valid servers".into()));
+        return Err(CodecError::BadRequest(
+            "SSD payload contains no valid servers".into(),
+        ));
     }
     Ok(nodes)
 }
@@ -843,7 +851,8 @@ fn parse_url_proxy(input: &str, kind: ProxyKind) -> Result<Proxy> {
             proxy.uuid = proxy.username.clone();
             proxy.username.clear();
             proxy.flow = value(&query, &["flow"]);
-            proxy.network = normalize_transport(&non_empty(value(&query, &["type", "network"]), "tcp"));
+            proxy.network =
+                normalize_transport(&non_empty(value(&query, &["type", "network"]), "tcp"));
             proxy.tls = matches!(
                 value(&query, &["security"]).as_str(),
                 "tls" | "reality" | "xtls"
@@ -1063,7 +1072,9 @@ fn non_empty_name(fragment: &str, server: &str, port: u16) -> String {
 mod tests {
     use serde_json::json;
 
-    use crate::export::{clash_proxy_value, singbox_outbound_value, singbox_wireguard_endpoint_value};
+    use crate::export::{
+        clash_proxy_value, singbox_outbound_value, singbox_wireguard_endpoint_value,
+    };
 
     use super::*;
 

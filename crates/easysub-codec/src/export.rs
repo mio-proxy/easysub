@@ -802,10 +802,7 @@ pub fn proxy_to_uri(proxy: &Proxy) -> Option<String> {
             }
             if !proxy.path.is_empty() {
                 if net == "grpc" {
-                    q.push(format!(
-                        "serviceName={}",
-                        url_encode_component(&proxy.path)
-                    ));
+                    q.push(format!("serviceName={}", url_encode_component(&proxy.path)));
                 } else {
                     q.push(format!("path={}", url_encode_component(&proxy.path)));
                 }
@@ -1587,7 +1584,10 @@ mod tests {
             general_purpose::URL_SAFE_NO_PAD.encode("MyGroup"),
             general_purpose::URL_SAFE_NO_PAD.encode("cdn.example"),
         );
-        let ssr_uri = format!("ssr://{}", general_purpose::URL_SAFE_NO_PAD.encode(ssr_inner));
+        let ssr_uri = format!(
+            "ssr://{}",
+            general_purpose::URL_SAFE_NO_PAD.encode(ssr_inner)
+        );
         let ssr = parse_node(&ssr_uri, 0).unwrap();
         assert_eq!(ssr.kind, ProxyKind::ShadowsocksR);
         assert_eq!(ssr.name, "SSR-HK");
@@ -1603,7 +1603,10 @@ mod tests {
             "password": "pw",
             "servers": [{ "server": "ssd1.example", "remarks": "SSD-1" }]
         });
-        let ssd_uri = format!("ssd://{}", general_purpose::URL_SAFE_NO_PAD.encode(ssd_json.to_string()));
+        let ssd_uri = format!(
+            "ssd://{}",
+            general_purpose::URL_SAFE_NO_PAD.encode(ssd_json.to_string())
+        );
         let ssd_nodes = parse_subscription(&ssd_uri, 3).unwrap();
         assert_eq!(ssd_nodes.len(), 1);
         assert_eq!(ssd_nodes[0].name, "SSD-1");
@@ -1627,7 +1630,11 @@ mod tests {
         assert!(uris.contains("ssr://"));
         assert!(uris.contains("ss://"));
         let b64 = proxies_to_v2ray_base64(&all);
-        assert!(String::from_utf8(general_purpose::STANDARD.decode(b64).unwrap()).unwrap().contains("ss://"));
+        assert!(
+            String::from_utf8(general_purpose::STANDARD.decode(b64).unwrap())
+                .unwrap()
+                .contains("ss://")
+        );
         assert!(proxies_to_surge_list(&all).contains("SSD-1 = ss,"));
         assert!(proxies_to_qx_list(&all).contains("shadowsocks=ssd1.example:8388"));
         assert!(proxies_to_loon_list(&all).contains("SSD-1 = Shadowsocks,"));
@@ -1821,7 +1828,10 @@ mod tests {
         let parsed = parse_subscription(&exported, 5).unwrap();
         assert_eq!(parsed.len(), 7);
         assert_eq!(parsed[0].network, "grpc");
-        assert_eq!(parsed[0].public_key, "jNXHt1yW01ltD7m6c7k0g9B2z8nV4qR5sT6uW7xY8zA");
+        assert_eq!(
+            parsed[0].public_key,
+            "jNXHt1yW01ltD7m6c7k0g9B2z8nV4qR5sT6uW7xY8zA"
+        );
         assert_eq!(parsed[1].network, "ws");
         assert_eq!(parsed[1].host, "cdn.vm.com");
         assert_eq!(parsed[2].network, "httpupgrade");
@@ -1917,7 +1927,10 @@ mod tests {
             general_purpose::URL_SAFE_NO_PAD.encode("pw"),
             general_purpose::URL_SAFE_NO_PAD.encode("SSR")
         );
-        let ssr_uri = format!("ssr://{}", general_purpose::URL_SAFE_NO_PAD.encode(ssr_inner));
+        let ssr_uri = format!(
+            "ssr://{}",
+            general_purpose::URL_SAFE_NO_PAD.encode(ssr_inner)
+        );
         let netch_uri = format!(
             "Netch://{}",
             general_purpose::URL_SAFE_NO_PAD.encode(
@@ -1926,20 +1939,64 @@ mod tests {
         );
 
         let cases = [
-            ("clash-yaml", "proxies:\n  - { name: C, type: ss, server: c.example.com, port: 8388, cipher: aes-128-gcm, password: pw }\n", 1),
-            ("bare-yaml-list", "- { name: B, type: ss, server: b.example.com, port: 8388, cipher: aes-128-gcm, password: pw }\n", 1),
-            ("singbox-json", r#"{"outbounds":[{"type":"shadowsocks","tag":"S","server":"s.example.com","server_port":8388,"method":"aes-128-gcm","password":"pw"}],"endpoints":[{"type":"wireguard","tag":"W","address":["10.0.0.2/32"],"private_key":"priv","peers":[{"address":"w.example.com","port":51820,"public_key":"pub"}]}]}"#, 2),
-            ("v2ray-json", r#"{"outbounds":[{"tag":"V","protocol":"shadowsocks","settings":{"servers":[{"address":"v.example.com","port":8388,"method":"aes-128-gcm","password":"pw"}]}}]}"#, 1),
-            ("sip008-json", r#"{"version":1,"servers":[{"remarks":"P","server":"p.example.com","server_port":8388,"method":"aes-128-gcm","password":"pw"}]}"#, 1),
-            ("surge", "[Proxy]\nSG = ss, sg.example.com, 8388, encrypt-method=aes-128-gcm, password=pw\n", 1),
-            ("surfboard", "[Proxy]\nSB = trojan, sb.example.com, 443, password=pw, sni=sb.example.com\n", 1),
-            ("loon", "[Proxy]\nLN = Shadowsocks, ln.example.com, 8388, aes-256-gcm, \"pw\"\n", 1),
-            ("quanx", "[server_local]\nshadowsocks=qx.example.com:8388, method=aes-256-gcm, password=pw, tag=QX\n", 1),
+            (
+                "clash-yaml",
+                "proxies:\n  - { name: C, type: ss, server: c.example.com, port: 8388, cipher: aes-128-gcm, password: pw }\n",
+                1,
+            ),
+            (
+                "bare-yaml-list",
+                "- { name: B, type: ss, server: b.example.com, port: 8388, cipher: aes-128-gcm, password: pw }\n",
+                1,
+            ),
+            (
+                "singbox-json",
+                r#"{"outbounds":[{"type":"shadowsocks","tag":"S","server":"s.example.com","server_port":8388,"method":"aes-128-gcm","password":"pw"}],"endpoints":[{"type":"wireguard","tag":"W","address":["10.0.0.2/32"],"private_key":"priv","peers":[{"address":"w.example.com","port":51820,"public_key":"pub"}]}]}"#,
+                2,
+            ),
+            (
+                "v2ray-json",
+                r#"{"outbounds":[{"tag":"V","protocol":"shadowsocks","settings":{"servers":[{"address":"v.example.com","port":8388,"method":"aes-128-gcm","password":"pw"}]}}]}"#,
+                1,
+            ),
+            (
+                "sip008-json",
+                r#"{"version":1,"servers":[{"remarks":"P","server":"p.example.com","server_port":8388,"method":"aes-128-gcm","password":"pw"}]}"#,
+                1,
+            ),
+            (
+                "surge",
+                "[Proxy]\nSG = ss, sg.example.com, 8388, encrypt-method=aes-128-gcm, password=pw\n",
+                1,
+            ),
+            (
+                "surfboard",
+                "[Proxy]\nSB = trojan, sb.example.com, 443, password=pw, sni=sb.example.com\n",
+                1,
+            ),
+            (
+                "loon",
+                "[Proxy]\nLN = Shadowsocks, ln.example.com, 8388, aes-256-gcm, \"pw\"\n",
+                1,
+            ),
+            (
+                "quanx",
+                "[server_local]\nshadowsocks=qx.example.com:8388, method=aes-256-gcm, password=pw, tag=QX\n",
+                1,
+            ),
             ("ssd", ssd_uri.as_str(), 1),
             ("ssr", ssr_uri.as_str(), 1),
             ("netch", netch_uri.as_str(), 1),
-            ("tg", "tg://socks?server=tg.example.com&port=1080&user=u&pass=p&remarks=TG", 1),
-            ("plain-uri", "ss://YWVzLTEyOC1nY206cGFzcw@u.example.com:8388#U1\ntrojan://pw@u2.example.com:443#U2", 2),
+            (
+                "tg",
+                "tg://socks?server=tg.example.com&port=1080&user=u&pass=p&remarks=TG",
+                1,
+            ),
+            (
+                "plain-uri",
+                "ss://YWVzLTEyOC1nY206cGFzcw@u.example.com:8388#U1\ntrojan://pw@u2.example.com:443#U2",
+                2,
+            ),
             ("base64-list", b64_list.as_str(), 2),
         ];
 

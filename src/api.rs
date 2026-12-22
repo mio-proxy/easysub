@@ -1167,18 +1167,24 @@ value = "sub?target=clash&url={node}&config={external}"
         ] {
             let r = call(&[("target", target), ("url", sources), ("list", "true")]).await;
             assert_eq!(r.status(), StatusCode::OK, "target={target}");
-            let txt = String::from_utf8(to_bytes(r.into_body(), 1024 * 1024).await.unwrap().to_vec()).unwrap();
+            let txt =
+                String::from_utf8(to_bytes(r.into_body(), 1024 * 1024).await.unwrap().to_vec())
+                    .unwrap();
             assert!(txt.contains(needle), "target={target} output={txt}");
         }
 
         let ss_resp = call(&[
             ("target", "sip008"),
-            ("url", "ss://YWVzLTEyOC1nY206cGFzcw@ss.example.com:8388#SS-1"),
+            (
+                "url",
+                "ss://YWVzLTEyOC1nY206cGFzcw@ss.example.com:8388#SS-1",
+            ),
         ])
         .await;
         assert_eq!(ss_resp.status(), StatusCode::OK);
         let ss_json: serde_json::Value =
-            serde_json::from_slice(&to_bytes(ss_resp.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+            serde_json::from_slice(&to_bytes(ss_resp.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
         assert_eq!(ss_json["servers"][0]["remarks"], "SS-1");
     }
 
@@ -1233,8 +1239,13 @@ overwrite_original_rules=true
                     .await
                     .unwrap();
                 assert_eq!(resp.status(), StatusCode::OK, "target={target_owned}");
-                String::from_utf8(to_bytes(resp.into_body(), 1024 * 1024).await.unwrap().to_vec())
-                    .unwrap()
+                String::from_utf8(
+                    to_bytes(resp.into_body(), 1024 * 1024)
+                        .await
+                        .unwrap()
+                        .to_vec(),
+                )
+                .unwrap()
             }
         };
 
@@ -1355,12 +1366,30 @@ overwrite_original_rules=true
             easysub_core::export::to_v2ray_base64(&[p], false, false)
         };
         let fixtures = vec![
-            ("/surge", "[Proxy]\nSG = ss, sg.example.com, 8388, encrypt-method=aes-128-gcm, password=pw\n"),
-            ("/quanx", "[server_local]\nshadowsocks=qx.example.com:8388, method=aes-256-gcm, password=pw, tag=QX\n"),
-            ("/loon", "[Proxy]\nLN = Shadowsocks, ln.example.com, 8388, aes-256-gcm, \"pw\"\n"),
-            ("/v2ray", r#"{"outbounds":[{"tag":"V2","protocol":"shadowsocks","settings":{"servers":[{"address":"v2.example.com","port":8388,"method":"aes-128-gcm","password":"pw"}]}}]}"#),
-            ("/sip008", r#"{"version":1,"servers":[{"remarks":"SIP","server":"sip.example.com","server_port":8388,"method":"aes-128-gcm","password":"pw"}]}"#),
-            ("/yaml-list", "- { name: YL, type: ss, server: yl.example.com, port: 8388, cipher: aes-128-gcm, password: pw }\n"),
+            (
+                "/surge",
+                "[Proxy]\nSG = ss, sg.example.com, 8388, encrypt-method=aes-128-gcm, password=pw\n",
+            ),
+            (
+                "/quanx",
+                "[server_local]\nshadowsocks=qx.example.com:8388, method=aes-256-gcm, password=pw, tag=QX\n",
+            ),
+            (
+                "/loon",
+                "[Proxy]\nLN = Shadowsocks, ln.example.com, 8388, aes-256-gcm, \"pw\"\n",
+            ),
+            (
+                "/v2ray",
+                r#"{"outbounds":[{"tag":"V2","protocol":"shadowsocks","settings":{"servers":[{"address":"v2.example.com","port":8388,"method":"aes-128-gcm","password":"pw"}]}}]}"#,
+            ),
+            (
+                "/sip008",
+                r#"{"version":1,"servers":[{"remarks":"SIP","server":"sip.example.com","server_port":8388,"method":"aes-128-gcm","password":"pw"}]}"#,
+            ),
+            (
+                "/yaml-list",
+                "- { name: YL, type: ss, server: yl.example.com, port: 8388, cipher: aes-128-gcm, password: pw }\n",
+            ),
             ("/b64", b64.as_str()),
         ];
 

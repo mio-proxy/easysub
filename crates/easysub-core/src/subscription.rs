@@ -40,9 +40,12 @@ impl SubscriptionTarget {
         match self {
             Self::Clash => "text/yaml; charset=utf-8",
             Self::SingBox | Self::Sip008 | Self::V2RayJson => "application/json; charset=utf-8",
-            Self::V2Ray | Self::Mixed | Self::Surge | Self::Surfboard | Self::QuanX | Self::Loon => {
-                "text/plain; charset=utf-8"
-            }
+            Self::V2Ray
+            | Self::Mixed
+            | Self::Surge
+            | Self::Surfboard
+            | Self::QuanX
+            | Self::Loon => "text/plain; charset=utf-8",
         }
     }
 
@@ -821,6 +824,85 @@ pub(crate) fn merge_fetch_metadata(loaded: &[(usize, Vec<Proxy>, FetchMetadata)]
     }
 }
 
+fn apply_node_filters_and_transforms(
+    nodes: &mut Vec<Proxy>,
+    opts: &NodeConversionOptions,
+) -> Result<()> {
+    if let Some(ref pattern) = opts.include
+        && !pattern.is_empty()
+    {
+        let re = Regex::new(pattern)
+            .map_err(|e| AppError::BadRequest(format!("invalid include regex: {e}")))?;
+        nodes.retain(|n| re.is_match(&n.name));
+    }
+    if let Some(ref pattern) = opts.exclude
+        && !pattern.is_empty()
+    {
+        let re = Regex::new(pattern)
+            .map_err(|e| AppError::BadRequest(format!("invalid exclude regex: {e}")))?;
+        nodes.retain(|n| !re.is_match(&n.name));
+    }
+    if !opts.rename.is_empty() {
+        let compiled: Vec<(Regex, &str)> = opts
+            .rename
+            .iter()
+            .filter(|(pat, _)| !pat.is_empty())
+            .map(|(pat, rep)| {
+                Regex::new(pat)
+                    .map(|re| (re, rep.as_str()))
+                    .map_err(|e| AppError::BadRequest(format!("invalid rename regex '{pat}': {e}")))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        for node in nodes.iter_mut() {
+            for (re, rep) in &compiled {
+                node.name = re.replace_all(&node.name, *rep).into_owned();
+            }
+        }
+    }
+    if opts.emoji == Some(true) {
+        const REGIONS: &[(&str, &[&str])] = &[
+            ("🇭🇰", &["香港", "hong kong", "hongkong", "hkg", "hk"]),
+            ("🇹🇼", &["台湾", "台灣", "taiwan", "taipei", "tpe", "tw"]),
+            (
+                "🇯🇵",
+                &["日本", "东京", "大阪", "japan", "tokyo", "osaka", "jp"],
+            ),
+            ("🇸🇬", &["新加坡", "狮城", "singapore", "sgp", "sg"]),
+            (
+                "🇺🇸",
+                &["美国", "美國", "洛杉矶", "圣何塞", "纽约", "usa", "us"],
+            ),
+            ("🇰🇷", &["韩国", "韓國", "首尔", "korea", "seoul", "kr"]),
+            (
+                "🇬🇧",
+                &["英国", "伦敦", "united kingdom", "london", "uk", "gb"],
+            ),
+            ("🇩🇪", &["德国", "法兰克福", "germany", "frankfurt", "de"]),
+        ];
+        for node in nodes.iter_mut() {
+            let low = node.name.to_ascii_lowercase();
+            if REGIONS.iter().any(|(flag, _)| node.name.contains(*flag)) {
+                continue;
+            }
+            for (flag, kws) in REGIONS {
+                let matched = kws.iter().any(|kw| {
+                    if kw.len() <= 3 && kw.is_ascii() {
+                        low.split(|c: char| !c.is_ascii_alphanumeric())
+                            .any(|tok| tok == *kw)
+                    } else {
+                        node.name.contains(*kw) || low.contains(*kw)
+                    }
+                });
+                if matched {
+                    node.name = format!("{flag} {}", node.name);
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -1010,74 +1092,4 @@ mod tests {
         );
         assert!("unknown".parse::<SubscriptionTarget>().is_err());
     }
-}
-
-fn apply_node_filters_and_transforms(
-    nodes: &mut Vec<Proxy>,
-    opts: &NodeConversionOptions,
-) -> Result<()> {
-    if let Some(ref pattern) = opts.include
-        && !pattern.is_empty()
-    {
-        let re = Regex::new(pattern)
-            .map_err(|e| AppError::BadRequest(format!("invalid include regex: {e}")))?;
-        nodes.retain(|n| re.is_match(&n.name));
-    }
-    if let Some(ref pattern) = opts.exclude
-        && !pattern.is_empty()
-    {
-        let re = Regex::new(pattern)
-            .map_err(|e| AppError::BadRequest(format!("invalid exclude regex: {e}")))?;
-        nodes.retain(|n| !re.is_match(&n.name));
-    }
-    if !opts.rename.is_empty() {
-        let compiled: Vec<(Regex, &str)> = opts
-            .rename
-            .iter()
-            .filter(|(pat, _)| !pat.is_empty())
-            .map(|(pat, rep)| {
-                Regex::new(pat)
-                    .map(|re| (re, rep.as_str()))
-                    .map_err(|e| AppError::BadRequest(format!("invalid rename regex '{pat}': {e}")))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        for node in nodes.iter_mut() {
-            for (re, rep) in &compiled {
-                node.name = re.replace_all(&node.name, *rep).into_owned();
-            }
-        }
-    }
-    if opts.emoji == Some(true) {
-        const REGIONS: &[(&str, &[&str])] = &[
-            ("🇭🇰", &["香港", "hong kong", "hongkong", "hkg", "hk"]),
-            ("🇹🇼", &["台湾", "台灣", "taiwan", "taipei", "tpe", "tw"]),
-            ("🇯🇵", &["日本", "东京", "大阪", "japan", "tokyo", "osaka", "jp"]),
-            ("🇸🇬", &["新加坡", "狮城", "singapore", "sgp", "sg"]),
-            ("🇺🇸", &["美国", "美國", "洛杉矶", "圣何塞", "纽约", "usa", "us"]),
-            ("🇰🇷", &["韩国", "韓國", "首尔", "korea", "seoul", "kr"]),
-            ("🇬🇧", &["英国", "伦敦", "united kingdom", "london", "uk", "gb"]),
-            ("🇩🇪", &["德国", "法兰克福", "germany", "frankfurt", "de"]),
-        ];
-        for node in nodes.iter_mut() {
-            let low = node.name.to_ascii_lowercase();
-            if REGIONS.iter().any(|(flag, _)| node.name.contains(*flag)) {
-                continue;
-            }
-            for (flag, kws) in REGIONS {
-                let matched = kws.iter().any(|kw| {
-                    if kw.len() <= 3 && kw.is_ascii() {
-                        low.split(|c: char| !c.is_ascii_alphanumeric())
-                            .any(|tok| tok == *kw)
-                    } else {
-                        node.name.contains(*kw) || low.contains(*kw)
-                    }
-                });
-                if matched {
-                    node.name = format!("{flag} {}", node.name);
-                    break;
-                }
-            }
-        }
-    }
-    Ok(())
 }

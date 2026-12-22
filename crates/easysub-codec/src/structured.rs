@@ -249,7 +249,11 @@ fn parse_surge_proxy(name: &str, definition: &str, group_id: u32) -> Option<Prox
     proxy.server_name = option(&["sni", "servername", "tls-host"]);
     proxy.tls = option_bool(&["tls"]).unwrap_or(matches!(
         kind,
-        ProxyKind::Trojan | ProxyKind::Https | ProxyKind::Tuic | ProxyKind::Hysteria2 | ProxyKind::Hysteria
+        ProxyKind::Trojan
+            | ProxyKind::Https
+            | ProxyKind::Tuic
+            | ProxyKind::Hysteria2
+            | ProxyKind::Hysteria
     ));
     proxy.skip_cert_verify = option_bool(&["skip-cert-verify", "insecure"]);
     proxy.udp = option_bool(&["udp", "udp-relay"]);
@@ -408,8 +412,10 @@ pub fn parse_proxy(object: &Map<String, Value>, group_id: u32) -> Option<Proxy> 
     proxy.disable_sni = boolean(object, &["disable-sni", "disable_sni"]);
     proxy.reduce_rtt = boolean(object, &["reduce-rtt", "reduce_rtt"]);
     proxy.request_timeout = number_u32(object, &["request-timeout", "request_timeout"]);
-    proxy.max_udp_relay_packet_size =
-        number_u32(object, &["max-udp-relay-packet-size", "max_udp_relay_packet_size"]);
+    proxy.max_udp_relay_packet_size = number_u32(
+        object,
+        &["max-udp-relay-packet-size", "max_udp_relay_packet_size"],
+    );
     proxy.max_open_streams = number_u32(object, &["max-open-streams", "max_open_streams"]);
     proxy.fast_open = boolean(object, &["fast-open", "fast_open"]);
     proxy.up_mbps = bandwidth_mbps(object, &["up", "up_mbps"]);
@@ -440,8 +446,10 @@ pub fn parse_proxy(object: &Map<String, Value>, group_id: u32) -> Option<Proxy> 
     proxy.obfs_param = text(object, &["obfs-param", "obfs_param"]);
     if kind == ProxyKind::Ssh {
         proxy.private_key = text(object, &["private-key", "private_key"]);
-        proxy.private_key_passphrase =
-            text(object, &["private-key-passphrase", "private_key_passphrase"]);
+        proxy.private_key_passphrase = text(
+            object,
+            &["private-key-passphrase", "private_key_passphrase"],
+        );
         proxy.host_key = string_list(object, &["host-key", "host_key"]);
         proxy.host_key_algorithms =
             string_list(object, &["host-key-algorithms", "host_key_algorithms"]);
@@ -498,7 +506,9 @@ fn parse_transport(object: &Map<String, Value>, proxy: &mut Proxy) {
         proxy.host = http
             .get("headers")
             .and_then(Value::as_object)
-            .map_or_else(String::new, |headers| first_string(headers, &["Host", "host"]));
+            .map_or_else(String::new, |headers| {
+                first_string(headers, &["Host", "host"])
+            });
     }
 }
 
@@ -564,7 +574,9 @@ fn parse_wireguard(
     proxy.dns_servers = string_list(object, &["dns"]);
     proxy.mtu = number_u16(object, &["mtu"]);
     proxy.persistent_keepalive = peer
-        .and_then(|peer| duration_seconds(peer, &["persistent_keepalive"]).and_then(|v| v.try_into().ok()))
+        .and_then(|peer| {
+            duration_seconds(peer, &["persistent_keepalive"]).and_then(|v| v.try_into().ok())
+        })
         .or_else(|| number_u16(object, &["persistent-keepalive", "persistent_keepalive"]));
     proxy.reserved = peer.map_or_else(
         || byte_list(object, &["reserved"]),
@@ -612,7 +624,9 @@ pub fn parse_v2ray_json(root: &Map<String, Value>, group_id: u32) -> Option<Vec<
                     continue;
                 };
                 for srv in vnext {
-                    let Some(s_obj) = srv.as_object() else { continue };
+                    let Some(s_obj) = srv.as_object() else {
+                        continue;
+                    };
                     let server = text(s_obj, &["address"]);
                     let Some(port) = number_u16(s_obj, &["port"]) else {
                         continue;
@@ -622,8 +636,10 @@ pub fn parse_v2ray_json(root: &Map<String, Value>, group_id: u32) -> Option<Vec<
                     }
                     let mut proxy = Proxy::new(kind, server, port);
                     proxy.group_id = group_id;
-                    proxy.name =
-                        non_empty(base_tag.clone(), &format!("{}:{}", proxy.server, proxy.port));
+                    proxy.name = non_empty(
+                        base_tag.clone(),
+                        &format!("{}:{}", proxy.server, proxy.port),
+                    );
                     if let Some(u) = s_obj
                         .get("users")
                         .and_then(Value::as_array)
@@ -655,7 +671,9 @@ pub fn parse_v2ray_json(root: &Map<String, Value>, group_id: u32) -> Option<Vec<
                     continue;
                 };
                 for srv in servers {
-                    let Some(s_obj) = srv.as_object() else { continue };
+                    let Some(s_obj) = srv.as_object() else {
+                        continue;
+                    };
                     let server = text(s_obj, &["address"]);
                     let Some(port) = number_u16(s_obj, &["port"]) else {
                         continue;
@@ -665,8 +683,10 @@ pub fn parse_v2ray_json(root: &Map<String, Value>, group_id: u32) -> Option<Vec<
                     }
                     let mut proxy = Proxy::new(kind, server, port);
                     proxy.group_id = group_id;
-                    proxy.name =
-                        non_empty(base_tag.clone(), &format!("{}:{}", proxy.server, proxy.port));
+                    proxy.name = non_empty(
+                        base_tag.clone(),
+                        &format!("{}:{}", proxy.server, proxy.port),
+                    );
                     match kind {
                         ProxyKind::Trojan => {
                             proxy.password = text(s_obj, &["password"]);
@@ -717,8 +737,10 @@ pub fn parse_v2ray_json(root: &Map<String, Value>, group_id: u32) -> Option<Vec<
                 };
                 let mut proxy = Proxy::new(ProxyKind::Wireguard, server, port);
                 proxy.group_id = group_id;
-                proxy.name =
-                    non_empty(base_tag.clone(), &format!("{}:{}", proxy.server, proxy.port));
+                proxy.name = non_empty(
+                    base_tag.clone(),
+                    &format!("{}:{}", proxy.server, proxy.port),
+                );
                 proxy.private_key = text(settings, &["secretKey"]);
                 proxy.wireguard_address = string_list(settings, &["address"]);
                 proxy.mtu = number_u16(settings, &["mtu"]);
