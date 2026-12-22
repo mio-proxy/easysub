@@ -1,0 +1,15 @@
+[package]
+name = "easysub-codec"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.88"
+description = "Lightweight offline proxy subscription codec shared by easysub and mio-proxy"
+repository = "https://github.com/821869798/easysub"
+
+[dependencies]
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+yaml_serde = "0.10"

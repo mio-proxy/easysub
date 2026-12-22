@@ -25,3 +25,12 @@ pub enum AppError {
     #[error("internal error: {0}")]
     Internal(String),
 }
+
+impl From<easysub_codec::error::CodecError> for AppError {
+    fn from(error: easysub_codec::error::CodecError) -> Self {
+        match error {
+            easysub_codec::error::CodecError::BadRequest(msg) => Self::BadRequest(msg),
+            easysub_codec::error::CodecError::Unsupported(msg) => Self::Unsupported(msg),
+        }
+    }
+}

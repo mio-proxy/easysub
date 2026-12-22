@@ -9,7 +9,7 @@ use crate::{
     error::{AppError, Result},
     external::{GroupKind, LoadedRuleset, ProxyGroup},
     group,
-    model::{Proxy, ProxyKind},
+    model::Proxy,
     rules::parse_common_rules_filtered,
 };
 
@@ -96,7 +96,7 @@ pub fn to_clash_full_with_options(
     ruleset_options: &ClashRulesetOptions,
 ) -> Result<String> {
     let nodes = prepare_nodes(nodes, append_type, sort);
-    let proxies: Vec<Value> = nodes.iter().map(proxy_value).collect();
+    let proxies: Vec<Value> = nodes.iter().map(easysub_codec::export::clash_proxy_value).collect();
     let names: Vec<Value> = nodes
         .iter()
         .map(|node| Value::String(node.name.clone()))
@@ -746,252 +746,6 @@ fn is_clash_rule(rule: &crate::rules::RuleLine) -> bool {
     )
 }
 
-fn proxy_value(proxy: &Proxy) -> Value {
-    let mut object = Map::new();
-    insert(&mut object, "name", &proxy.name);
-    insert(&mut object, "server", &proxy.server);
-    object.insert("port".into(), proxy.port.into());
-    match proxy.kind {
-        ProxyKind::Shadowsocks => {
-            insert(&mut object, "type", "ss");
-            insert(&mut object, "cipher", &proxy.method);
-            insert(&mut object, "password", &proxy.password);
-            insert_nonempty(&mut object, "plugin", &proxy.plugin);
-            insert_nonempty(&mut object, "plugin-opts", &proxy.plugin_opts);
-        }
-        ProxyKind::Vmess => {
-            insert(&mut object, "type", "vmess");
-            insert(&mut object, "uuid", &proxy.uuid);
-            object.insert("alterId".into(), proxy.alter_id.into());
-            insert(
-                &mut object,
-                "cipher",
-                if proxy.method.is_empty() {
-                    "auto"
-                } else {
-                    &proxy.method
-                },
-            );
-            add_transport(&mut object, proxy);
-        }
-        ProxyKind::Vless => {
-            insert(&mut object, "type", "vless");
-            insert(&mut object, "uuid", &proxy.uuid);
-            insert_nonempty(&mut object, "flow", &proxy.flow);
-            add_transport(&mut object, proxy);
-        }
-        ProxyKind::Trojan => {
-            insert(&mut object, "type", "trojan");
-            insert(&mut object, "password", &proxy.password);
-            add_transport(&mut object, proxy);
-            object.remove("tls");
-            object.remove("servername");
-            if proxy.network == "tcp" {
-                object.remove("network");
-            }
-            insert_nonempty(&mut object, "sni", &proxy.server_name);
-        }
-        ProxyKind::Tuic => {
-            insert(&mut object, "type", "tuic");
-            object.insert("version".into(), 5.into());
-            insert(&mut object, "uuid", &proxy.uuid);
-            insert(&mut object, "password", &proxy.password);
-            insert_nonempty(&mut object, "heartbeat-interval", &proxy.heartbeat_interval);
-            if let Some(value) = proxy.disable_sni {
-                object.insert("disable-sni".into(), value.into());
-            }
-            if let Some(value) = proxy.reduce_rtt {
-                object.insert("reduce-rtt".into(), value.into());
-            }
-            insert_option(&mut object, "request-timeout", proxy.request_timeout);
-            insert_nonempty(
-                &mut object,
-                "congestion-controller",
-                &proxy.congestion_control,
-            );
-            insert_nonempty(&mut object, "udp-relay-mode", &proxy.udp_relay_mode);
-            insert_option(
-                &mut object,
-                "max-udp-relay-packet-size",
-                proxy.max_udp_relay_packet_size,
-            );
-            insert_option(&mut object, "max-open-streams", proxy.max_open_streams);
-            if let Some(value) = proxy.fast_open {
-                object.insert("fast-open".into(), value.into());
-            }
-            add_native_tls(&mut object, proxy);
-        }
-        ProxyKind::Anytls => {
-            insert(&mut object, "type", "anytls");
-            insert(&mut object, "password", &proxy.password);
-            add_native_tls(&mut object, proxy);
-            insert_option(
-                &mut object,
-                "idle-session-check-interval",
-                proxy.idle_session_check_interval,
-            );
-            insert_option(
-                &mut object,
-                "idle-session-timeout",
-                proxy.idle_session_timeout,
-            );
-            insert_option(&mut object, "min-idle-session", proxy.min_idle_session);
-        }
-        ProxyKind::Hysteria2 => {
-            insert(&mut object, "type", "hysteria2");
-            insert(&mut object, "password", &proxy.password);
-            insert_nonempty(&mut object, "obfs", &proxy.obfs);
-            insert_nonempty(&mut object, "obfs-password", &proxy.obfs_password);
-            insert_nonempty(&mut object, "ports", &proxy.ports);
-            if let Some(up) = proxy.up_mbps {
-                insert(&mut object, "up", &format!("{up} Mbps"));
-            }
-            if let Some(down) = proxy.down_mbps {
-                insert(&mut object, "down", &format!("{down} Mbps"));
-            }
-            insert_nonempty(&mut object, "ca", &proxy.ca);
-            insert_nonempty(&mut object, "ca-str", &proxy.ca_str);
-            insert_option(&mut object, "cwnd", proxy.cwnd);
-            insert_option(&mut object, "hop-interval", proxy.hop_interval);
-            add_native_tls(&mut object, proxy);
-        }
-        ProxyKind::Http | ProxyKind::Https => {
-            insert(&mut object, "type", "http");
-            insert_nonempty(&mut object, "username", &proxy.username);
-            insert_nonempty(&mut object, "password", &proxy.password);
-            if proxy.kind == ProxyKind::Https {
-                object.insert("tls".into(), true.into());
-            }
-        }
-        ProxyKind::Socks5 => {
-            insert(&mut object, "type", "socks5");
-            insert_nonempty(&mut object, "username", &proxy.username);
-            insert_nonempty(&mut object, "password", &proxy.password);
-        }
-        ProxyKind::Snell => {
-            insert(&mut object, "type", "snell");
-            insert(&mut object, "psk", &proxy.password);
-            if let Some(version) = proxy.snell_version {
-                object.insert("version".into(), version.into());
-            }
-            if !proxy.obfs.is_empty() || !proxy.host.is_empty() {
-                object.insert(
-                    "obfs-opts".into(),
-                    json!({"mode": proxy.obfs, "host": proxy.host}),
-                );
-            }
-        }
-        ProxyKind::Wireguard => {
-            insert(&mut object, "type", "wireguard");
-            if let Some(address) = proxy
-                .wireguard_address
-                .iter()
-                .find(|address| !address.contains(':'))
-            {
-                insert(&mut object, "ip", address);
-            }
-            if let Some(address) = proxy
-                .wireguard_address
-                .iter()
-                .find(|address| address.contains(':'))
-            {
-                insert(&mut object, "ipv6", address);
-            }
-            insert_nonempty(&mut object, "private-key", &proxy.private_key);
-            insert_nonempty(&mut object, "public-key", &proxy.public_key);
-            insert_nonempty(&mut object, "pre-shared-key", &proxy.pre_shared_key);
-            if !proxy.allowed_ips.is_empty() {
-                object.insert("allowed-ips".into(), json!(proxy.allowed_ips));
-            }
-            if !proxy.dns_servers.is_empty() {
-                object.insert("dns".into(), json!(proxy.dns_servers));
-            }
-            if let Some(mtu) = proxy.mtu {
-                object.insert("mtu".into(), mtu.into());
-            }
-            if let Some(keepalive) = proxy.persistent_keepalive {
-                object.insert("persistent-keepalive".into(), keepalive.into());
-            }
-            if !proxy.reserved.is_empty() {
-                object.insert("reserved".into(), json!(proxy.reserved));
-            }
-        }
-    }
-    if let Some(udp) = proxy.udp {
-        object.insert("udp".into(), udp.into());
-    }
-    if let Some(tfo) = proxy.tcp_fast_open {
-        object.insert("tfo".into(), tfo.into());
-    }
-    Value::Object(object)
-}
-
-fn add_transport(object: &mut Map<String, Value>, proxy: &Proxy) {
-    insert_nonempty(object, "network", &proxy.network);
-    if proxy.network == "ws" {
-        let mut ws = Map::new();
-        // Match the Go exporter: Mihomo accepts an empty WS path, and keeping
-        // the key makes block/flow output stable across both implementations.
-        insert(&mut ws, "path", &proxy.path);
-        if !proxy.host.is_empty() {
-            ws.insert("headers".into(), json!({"Host": proxy.host}));
-        }
-        object.insert("ws-opts".into(), Value::Object(ws));
-    } else if proxy.network == "http" {
-        let mut headers = Map::new();
-        if !proxy.host.is_empty() {
-            headers.insert("Host".into(), json!([proxy.host]));
-        }
-        object.insert(
-            "http-opts".into(),
-            json!({
-                "method": "GET",
-                "path": [proxy.path],
-                "headers": headers,
-            }),
-        );
-    } else if proxy.network == "grpc" {
-        object.insert("grpc-opts".into(), json!({"grpc-service-name": proxy.path}));
-    } else if proxy.network == "h2" {
-        object.insert(
-            "h2-opts".into(),
-            json!({"host": [proxy.host], "path": proxy.path}),
-        );
-    }
-    if proxy.tls {
-        object.insert("tls".into(), true.into());
-        add_tls(object, proxy);
-    }
-}
-
-fn add_tls(object: &mut Map<String, Value>, proxy: &Proxy) {
-    insert_nonempty(object, "servername", &proxy.server_name);
-    insert_nonempty(object, "client-fingerprint", &proxy.fingerprint);
-    if let Some(insecure) = proxy.skip_cert_verify {
-        object.insert("skip-cert-verify".into(), insecure.into());
-    }
-    if !proxy.public_key.is_empty() {
-        object.insert(
-            "reality-opts".into(),
-            json!({"public-key": proxy.public_key, "short-id": proxy.short_id}),
-        );
-    }
-    if !proxy.alpn.is_empty() {
-        object.insert("alpn".into(), json!(proxy.alpn));
-    }
-}
-
-fn add_native_tls(object: &mut Map<String, Value>, proxy: &Proxy) {
-    insert_nonempty(object, "sni", &proxy.server_name);
-    insert_nonempty(object, "fingerprint", &proxy.fingerprint);
-    if let Some(insecure) = proxy.skip_cert_verify {
-        object.insert("skip-cert-verify".into(), insecure.into());
-    }
-    if !proxy.alpn.is_empty() {
-        object.insert("alpn".into(), json!(proxy.alpn));
-    }
-}
-
 fn insert(object: &mut Map<String, Value>, key: &str, value: &str) {
     object.insert(key.into(), Value::String(value.into()));
 }
@@ -1002,14 +756,10 @@ fn insert_nonempty(object: &mut Map<String, Value>, key: &str, value: &str) {
     }
 }
 
-fn insert_option(object: &mut Map<String, Value>, key: &str, value: Option<u32>) {
-    if let Some(value) = value {
-        object.insert(key.into(), value.into());
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use crate::model::ProxyKind;
+
     use super::*;
 
     #[test]

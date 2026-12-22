@@ -11,6 +11,7 @@ readme = "README.md"
 [dependencies]
 base64 = "0.22"
 bytes = "1"
+easysub-codec = { path = "../easysub-codec" }
 futures-util = "0.3"
 ipnet = "2"
 liquid = "0.26.11"

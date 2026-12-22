@@ -1,6 +1,7 @@
 //! Clash and sing-box configuration exporters.
 
 mod clash;
+mod formats;
 mod singbox;
 
 use std::collections::{HashMap, HashSet};
@@ -9,6 +10,10 @@ use crate::model::Proxy;
 
 pub use clash::{
     ClashRulesetOptions, to_clash, to_clash_full, to_clash_full_with_options, to_clash_with_base,
+};
+pub use formats::{
+    to_clash_list, to_loon_full, to_quanx_full, to_sip008, to_surge_full, to_uri_list,
+    to_v2ray_base64, to_v2ray_json,
 };
 pub use singbox::{
     SingboxExportOptions, to_singbox, to_singbox_full, to_singbox_full_with_options,

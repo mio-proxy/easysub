@@ -3,13 +3,15 @@
 use std::{collections::HashMap, str::FromStr, sync::Arc, time::Duration};
 
 use futures_util::{StreamExt, TryStreamExt, stream};
+use regex::Regex;
 
 use crate::{
     config::AppConfig,
     error::{AppError, Result},
     export::{
         ClashRulesetOptions, SingboxExportOptions, to_clash, to_clash_full_with_options,
-        to_singbox_full_with_options,
+        to_clash_list, to_loon_full, to_quanx_full, to_singbox_full_with_options, to_sip008,
+        to_surge_full, to_uri_list, to_v2ray_base64, to_v2ray_json,
     },
     external::{self, ExternalConfig, LoadedRuleset},
     fetch::{FetchMetadata, Fetcher},
@@ -23,13 +25,24 @@ use crate::{
 pub enum SubscriptionTarget {
     Clash,
     SingBox,
+    V2Ray,
+    Mixed,
+    Surge,
+    Surfboard,
+    QuanX,
+    Loon,
+    Sip008,
+    V2RayJson,
 }
 
 impl SubscriptionTarget {
     pub fn content_type(self) -> &'static str {
         match self {
             Self::Clash => "text/yaml; charset=utf-8",
-            Self::SingBox => "application/json; charset=utf-8",
+            Self::SingBox | Self::Sip008 | Self::V2RayJson => "application/json; charset=utf-8",
+            Self::V2Ray | Self::Mixed | Self::Surge | Self::Surfboard | Self::QuanX | Self::Loon => {
+                "text/plain; charset=utf-8"
+            }
         }
     }
 
@@ -43,8 +56,16 @@ impl FromStr for SubscriptionTarget {
 
     fn from_str(value: &str) -> Result<Self> {
         match value.to_ascii_lowercase().as_str() {
-            "clash" | "clashr" => Ok(Self::Clash),
+            "clash" | "clashr" | "mihomo" | "stash" => Ok(Self::Clash),
             "singbox" | "sing-box" => Ok(Self::SingBox),
+            "v2ray" | "base64" => Ok(Self::V2Ray),
+            "mixed" | "uri" | "plain" => Ok(Self::Mixed),
+            "surge" => Ok(Self::Surge),
+            "surfboard" => Ok(Self::Surfboard),
+            "quanx" | "quantumultx" | "qx" => Ok(Self::QuanX),
+            "loon" => Ok(Self::Loon),
+            "ss" | "sip008" | "sssub" => Ok(Self::Sip008),
+            "v2ray-json" | "xray" => Ok(Self::V2RayJson),
             target => Err(AppError::BadRequest(format!(
                 "unsupported target: {target}"
             ))),
@@ -84,6 +105,11 @@ pub struct NodeConversionOptions {
     pub filter_deprecated: Option<bool>,
     pub append_proxy_type: Option<bool>,
     pub sort: Option<bool>,
+    pub include: Option<String>,
+    pub exclude: Option<String>,
+    pub rename: Vec<(String, String)>,
+    pub emoji: Option<bool>,
+    pub list: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -240,6 +266,7 @@ impl SubscriptionService {
         }
 
         apply_node_options(&mut nodes, &request.nodes, &self.config);
+        apply_node_filters_and_transforms(&mut nodes, &request.nodes)?;
         if request
             .nodes
             .filter_deprecated
@@ -302,8 +329,77 @@ impl SubscriptionService {
             authorized,
         };
         let content = match request.target {
+            SubscriptionTarget::Clash if request.nodes.list => {
+                to_clash_list(prepared.nodes, prepared.append_type, prepared.sort)
+            }
             SubscriptionTarget::Clash => self.convert_clash(&request, &prepared).await?,
+            SubscriptionTarget::SingBox if request.nodes.list => to_singbox_full_with_options(
+                prepared.nodes,
+                None,
+                &[],
+                &[],
+                false,
+                self.config.advance.max_allowed_rules,
+                &self.config.node_pref.singbox_rulesets,
+                self.config.managed_config.ruleset_update_interval,
+                prepared.append_type,
+                prepared.sort,
+                &SingboxExportOptions {
+                    add_clash_modes: false,
+                    generate_rules: false,
+                },
+            )?,
             SubscriptionTarget::SingBox => self.convert_singbox(&request, &prepared).await?,
+            SubscriptionTarget::V2Ray => {
+                to_v2ray_base64(prepared.nodes, prepared.append_type, prepared.sort)
+            }
+            SubscriptionTarget::Mixed => {
+                to_uri_list(prepared.nodes, prepared.append_type, prepared.sort)
+            }
+            SubscriptionTarget::Sip008 => {
+                to_sip008(prepared.nodes, prepared.append_type, prepared.sort)
+            }
+            SubscriptionTarget::V2RayJson => {
+                to_v2ray_json(prepared.nodes, prepared.append_type, prepared.sort)
+            }
+            SubscriptionTarget::Surge => to_surge_full(
+                prepared.nodes,
+                prepared.groups,
+                prepared.loaded_rulesets,
+                self.config.advance.max_allowed_rules,
+                prepared.append_type,
+                prepared.sort,
+                request.nodes.list,
+                false,
+            ),
+            SubscriptionTarget::Surfboard => to_surge_full(
+                prepared.nodes,
+                prepared.groups,
+                prepared.loaded_rulesets,
+                self.config.advance.max_allowed_rules,
+                prepared.append_type,
+                prepared.sort,
+                request.nodes.list,
+                true,
+            ),
+            SubscriptionTarget::QuanX => to_quanx_full(
+                prepared.nodes,
+                prepared.groups,
+                prepared.loaded_rulesets,
+                self.config.advance.max_allowed_rules,
+                prepared.append_type,
+                prepared.sort,
+                request.nodes.list,
+            ),
+            SubscriptionTarget::Loon => to_loon_full(
+                prepared.nodes,
+                prepared.groups,
+                prepared.loaded_rulesets,
+                self.config.advance.max_allowed_rules,
+                prepared.append_type,
+                prepared.sort,
+                request.nodes.list,
+            ),
         };
 
         Ok(SubscriptionOutput {
@@ -873,9 +969,115 @@ mod tests {
             SubscriptionTarget::Clash
         );
         assert_eq!(
+            "mihomo".parse::<SubscriptionTarget>().unwrap(),
+            SubscriptionTarget::Clash
+        );
+        assert_eq!(
             "sing-box".parse::<SubscriptionTarget>().unwrap(),
             SubscriptionTarget::SingBox
         );
+        assert_eq!(
+            "v2ray".parse::<SubscriptionTarget>().unwrap(),
+            SubscriptionTarget::V2Ray
+        );
+        assert_eq!(
+            "mixed".parse::<SubscriptionTarget>().unwrap(),
+            SubscriptionTarget::Mixed
+        );
+        assert_eq!(
+            "surge".parse::<SubscriptionTarget>().unwrap(),
+            SubscriptionTarget::Surge
+        );
+        assert_eq!(
+            "surfboard".parse::<SubscriptionTarget>().unwrap(),
+            SubscriptionTarget::Surfboard
+        );
+        assert_eq!(
+            "quanx".parse::<SubscriptionTarget>().unwrap(),
+            SubscriptionTarget::QuanX
+        );
+        assert_eq!(
+            "loon".parse::<SubscriptionTarget>().unwrap(),
+            SubscriptionTarget::Loon
+        );
+        assert_eq!(
+            "sip008".parse::<SubscriptionTarget>().unwrap(),
+            SubscriptionTarget::Sip008
+        );
+        assert_eq!(
+            "v2ray-json".parse::<SubscriptionTarget>().unwrap(),
+            SubscriptionTarget::V2RayJson
+        );
         assert!("unknown".parse::<SubscriptionTarget>().is_err());
     }
+}
+
+fn apply_node_filters_and_transforms(
+    nodes: &mut Vec<Proxy>,
+    opts: &NodeConversionOptions,
+) -> Result<()> {
+    if let Some(ref pattern) = opts.include
+        && !pattern.is_empty()
+    {
+        let re = Regex::new(pattern)
+            .map_err(|e| AppError::BadRequest(format!("invalid include regex: {e}")))?;
+        nodes.retain(|n| re.is_match(&n.name));
+    }
+    if let Some(ref pattern) = opts.exclude
+        && !pattern.is_empty()
+    {
+        let re = Regex::new(pattern)
+            .map_err(|e| AppError::BadRequest(format!("invalid exclude regex: {e}")))?;
+        nodes.retain(|n| !re.is_match(&n.name));
+    }
+    if !opts.rename.is_empty() {
+        let compiled: Vec<(Regex, &str)> = opts
+            .rename
+            .iter()
+            .filter(|(pat, _)| !pat.is_empty())
+            .map(|(pat, rep)| {
+                Regex::new(pat)
+                    .map(|re| (re, rep.as_str()))
+                    .map_err(|e| AppError::BadRequest(format!("invalid rename regex '{pat}': {e}")))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        for node in nodes.iter_mut() {
+            for (re, rep) in &compiled {
+                node.name = re.replace_all(&node.name, *rep).into_owned();
+            }
+        }
+    }
+    if opts.emoji == Some(true) {
+        const REGIONS: &[(&str, &[&str])] = &[
+            ("🇭🇰", &["香港", "hong kong", "hongkong", "hkg", "hk"]),
+            ("🇹🇼", &["台湾", "台灣", "taiwan", "taipei", "tpe", "tw"]),
+            ("🇯🇵", &["日本", "东京", "大阪", "japan", "tokyo", "osaka", "jp"]),
+            ("🇸🇬", &["新加坡", "狮城", "singapore", "sgp", "sg"]),
+            ("🇺🇸", &["美国", "美國", "洛杉矶", "圣何塞", "纽约", "usa", "us"]),
+            ("🇰🇷", &["韩国", "韓國", "首尔", "korea", "seoul", "kr"]),
+            ("🇬🇧", &["英国", "伦敦", "united kingdom", "london", "uk", "gb"]),
+            ("🇩🇪", &["德国", "法兰克福", "germany", "frankfurt", "de"]),
+        ];
+        for node in nodes.iter_mut() {
+            let low = node.name.to_ascii_lowercase();
+            if REGIONS.iter().any(|(flag, _)| node.name.contains(*flag)) {
+                continue;
+            }
+            for (flag, kws) in REGIONS {
+                let matched = kws.iter().any(|kw| {
+                    if kw.len() <= 3 && kw.is_ascii() {
+                        low.split(|c: char| !c.is_ascii_alphanumeric())
+                            .any(|tok| tok == *kw)
+                    } else {
+                        node.name.contains(*kw) || low.contains(*kw)
+                    }
+                });
+                if matched {
+                    node.name = format!("{flag} {}", node.name);
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
 }

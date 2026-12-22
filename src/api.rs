@@ -164,6 +164,13 @@ async fn private_subscription(
         clash_rso: fields.remove("clashRSO"),
         clash_rsoh: fields.remove("clashRSOH"),
         clash_gvr: fields.remove("clashGVR"),
+        include: fields.remove("include"),
+        exclude: fields.remove("exclude"),
+        rename: fields.remove("rename"),
+        emoji: fields.remove("emoji"),
+        list: fields.remove("list"),
+        filename: fields.remove("filename"),
+        ver: fields.remove("ver"),
     };
     subscription_impl(
         State(state),
@@ -194,6 +201,14 @@ struct SubscriptionQuery {
     clash_rsoh: Option<String>,
     #[serde(rename = "clashGVR")]
     clash_gvr: Option<String>,
+    include: Option<String>,
+    exclude: Option<String>,
+    rename: Option<String>,
+    emoji: Option<String>,
+    list: Option<String>,
+    filename: Option<String>,
+    #[allow(dead_code)]
+    ver: Option<String>,
 }
 
 async fn subscription(
@@ -258,6 +273,11 @@ async fn subscription_impl(
         filter_deprecated: query_flag(query.fdn.as_deref()),
         append_proxy_type: query_flag(query.append_type.as_deref()),
         sort: query_flag(query.sort.as_deref()),
+        include: query.include,
+        exclude: query.exclude,
+        rename: parse_rename_rules(query.rename.as_deref()),
+        emoji: query_flag(query.emoji.as_deref()),
+        list: query_flag(query.list.as_deref()).unwrap_or(false),
     };
     request.clash = ClashSubscriptionOptions {
         ruleset_optimize: query_flag(query.clash_rso.as_deref()),
@@ -269,10 +289,40 @@ async fn subscription_impl(
 
     let output = state.subscriptions.convert(request).await?;
     let mut response = text_response(output.content, output.content_type)?;
+    if let Some(ref raw_name) = query.filename {
+        let clean: String = raw_name
+            .chars()
+            .filter(|c| !matches!(c, '\r' | '\n' | '"' | '\\' | '/'))
+            .collect();
+        let clean = clean.trim();
+        if !clean.is_empty()
+            && let Ok(val) = HeaderValue::from_str(&format!("attachment; filename=\"{clean}\""))
+        {
+            response
+                .headers_mut()
+                .insert(header::CONTENT_DISPOSITION, val);
+        }
+    }
     if state.config.node_pref.append_sub_userinfo {
         apply_fetch_metadata(&mut response, &output.metadata);
     }
     Ok(response)
+}
+
+fn parse_rename_rules(raw: Option<&str>) -> Vec<(String, String)> {
+    let Some(raw) = raw.filter(|s| !s.is_empty()) else {
+        return Vec::new();
+    };
+    raw.split(['`', '\n'])
+        .filter_map(|entry| {
+            let trimmed = entry.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            let (pattern, replacement) = trimmed.split_once('@').unwrap_or((trimmed, ""));
+            (!pattern.is_empty()).then(|| (pattern.to_owned(), replacement.to_owned()))
+        })
+        .collect()
 }
 
 #[derive(Debug, Deserialize)]
@@ -1055,5 +1105,296 @@ value = "sub?target=clash&url={node}&config={external}"
         let clash: serde_yaml::Value = serde_yaml::from_slice(&body).unwrap();
         assert_eq!(clash["proxies"].as_sequence().unwrap().len(), 1);
         assert_eq!(clash["proxies"][0]["name"], "edge");
+    }
+
+    #[tokio::test]
+    async fn subconverter_targets_and_query_filters_work() {
+        let app = router(AppState::new(Arc::new(fixture_config())).unwrap());
+        let sources = "trojan://pw@hk.example.com:443#HK-01|trojan://pw@jp.example.com:443#JP-02";
+
+        let call = |pairs: &[(&str, &str)]| {
+            let mut ser = url::form_urlencoded::Serializer::new(String::new());
+            for (k, v) in pairs {
+                ser.append_pair(k, v);
+            }
+            let qs = ser.finish();
+            let app = app.clone();
+            async move {
+                app.oneshot(
+                    Request::builder()
+                        .uri(format!("/sub?{qs}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+            }
+        };
+
+        // v2ray base64 + include + rename + emoji + filename
+        let resp = call(&[
+            ("target", "v2ray"),
+            ("url", sources),
+            ("include", "HK"),
+            ("rename", "HK-01@HongKong-1"),
+            ("emoji", "true"),
+            ("filename", "my-sub.txt"),
+        ])
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(header::CONTENT_DISPOSITION)
+                .and_then(|v| v.to_str().ok()),
+            Some("attachment; filename=\"my-sub.txt\"")
+        );
+        let b64 = to_bytes(resp.into_body(), 1024 * 1024).await.unwrap();
+        let decoded = String::from_utf8(
+            crate::parser::decode_base64(std::str::from_utf8(&b64).unwrap()).unwrap(),
+        )
+        .unwrap();
+        assert!(decoded.contains("trojan://pw@hk.example.com:443"));
+        assert!(!decoded.contains("jp.example.com"));
+        assert!(decoded.contains("%F0%9F%87%AD%F0%9F%87%B0%20HongKong-1"));
+
+        // surge, quanx, loon, mixed, sip008, v2ray-json
+        for (target, needle) in [
+            ("mixed", "trojan://"),
+            ("surge", "HK-01 = trojan,"),
+            ("quanx", "trojan=hk.example.com:443"),
+            ("loon", "HK-01 = trojan,"),
+            ("v2ray-json", "\"protocol\": \"trojan\""),
+        ] {
+            let r = call(&[("target", target), ("url", sources), ("list", "true")]).await;
+            assert_eq!(r.status(), StatusCode::OK, "target={target}");
+            let txt = String::from_utf8(to_bytes(r.into_body(), 1024 * 1024).await.unwrap().to_vec()).unwrap();
+            assert!(txt.contains(needle), "target={target} output={txt}");
+        }
+
+        let ss_resp = call(&[
+            ("target", "sip008"),
+            ("url", "ss://YWVzLTEyOC1nY206cGFzcw@ss.example.com:8388#SS-1"),
+        ])
+        .await;
+        assert_eq!(ss_resp.status(), StatusCode::OK);
+        let ss_json: serde_json::Value =
+            serde_json::from_slice(&to_bytes(ss_resp.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+        assert_eq!(ss_json["servers"][0]["remarks"], "SS-1");
+    }
+
+    #[tokio::test]
+    async fn subconverter_full_config_mode_for_surge_surfboard_quanx_and_loon() {
+        let ini = r#"[custom]
+ruleset=DIRECT,[]DOMAIN,direct.example.com
+ruleset=Proxy,[]DOMAIN-SUFFIX,proxy.example.com
+ruleset=Proxy,[]IP-CIDR,1.1.1.1/32,no-resolve
+ruleset=Proxy,[]FINAL
+custom_proxy_group=Proxy`select`.*`[]DIRECT
+custom_proxy_group=LB`load-balance`.*`https://www.gstatic.com/generate_204`300
+enable_rule_generator=true
+overwrite_original_rules=true
+"#;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let ext_app = Router::new().route(
+            "/acl.ini",
+            get({
+                let body = ini.to_owned();
+                move || async move { body.clone() }
+            }),
+        );
+        let server = tokio::spawn(async move {
+            axum::serve(listener, ext_app).await.unwrap();
+        });
+
+        let ext_url = format!("http://{addr}/acl.ini");
+        let app = router(AppState::new(Arc::new(fixture_config())).unwrap());
+        let src = "trojan://pw@hk.example.com:443#HK-01";
+
+        let fetch = |target: &str, extra: &[(&str, &str)]| {
+            let mut ser = url::form_urlencoded::Serializer::new(String::new());
+            ser.append_pair("target", target)
+                .append_pair("url", src)
+                .append_pair("config", &ext_url);
+            for (k, v) in extra {
+                ser.append_pair(k, v);
+            }
+            let qs = ser.finish();
+            let target_owned = target.to_owned();
+            let app = app.clone();
+            async move {
+                let resp = app
+                    .oneshot(
+                        Request::builder()
+                            .uri(format!("/sub?{qs}"))
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(resp.status(), StatusCode::OK, "target={target_owned}");
+                String::from_utf8(to_bytes(resp.into_body(), 1024 * 1024).await.unwrap().to_vec())
+                    .unwrap()
+            }
+        };
+
+        let surge = fetch("surge", &[("ver", "4")]).await;
+        assert!(surge.contains("[General]"));
+        assert!(surge.contains("[Proxy]"));
+        assert!(surge.contains("[Proxy Group]"));
+        assert!(surge.contains("LB = load-balance,"));
+        assert!(surge.contains("[Rule]"));
+        assert!(surge.contains("DOMAIN,direct.example.com,DIRECT"));
+        assert!(surge.contains("FINAL,Proxy"));
+
+        let surfboard = fetch("surfboard", &[]).await;
+        assert!(surfboard.contains("[Proxy Group]"));
+        assert!(surfboard.contains("LB = url-test,"));
+
+        let quanx = fetch("quanx", &[]).await;
+        assert!(quanx.contains("[server_local]"));
+        assert!(quanx.contains("[policy]"));
+        assert!(quanx.contains("[filter_local]"));
+        assert!(quanx.contains("host, direct.example.com, DIRECT"));
+        assert!(quanx.contains("host-suffix, proxy.example.com, Proxy"));
+        assert!(quanx.contains("ip-cidr, 1.1.1.1/32, Proxy"));
+        assert!(quanx.contains("final, Proxy"));
+
+        let loon = fetch("loon", &[]).await;
+        assert!(loon.contains("[Proxy]"));
+        assert!(loon.contains("[Proxy Group]"));
+        assert!(loon.contains("[Rule]"));
+        assert!(loon.contains("FINAL,Proxy"));
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn subconverter_list_only_exclude_multi_rename_bad_regex_and_filename_sanitization() {
+        let app = router(AppState::new(Arc::new(fixture_config())).unwrap());
+        let sources = "trojan://pw@hk.example.com:443#HK-01|trojan://pw@jp.example.com:443#JP-02";
+
+        let call = |pairs: &[(&str, &str)]| {
+            let mut ser = url::form_urlencoded::Serializer::new(String::new());
+            for (k, v) in pairs {
+                ser.append_pair(k, v);
+            }
+            let qs = ser.finish();
+            let app = app.clone();
+            async move {
+                app.oneshot(
+                    Request::builder()
+                        .uri(format!("/sub?{qs}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+            }
+        };
+
+        // clash list=true -> proxies only
+        let clash_list = call(&[
+            ("target", "clash"),
+            ("url", sources),
+            ("config", "file:///ACL4SSR_NoRule.ini"),
+            ("list", "true"),
+            ("exclude", "JP"),
+            ("rename", "HK@HongKong`01@Alpha"),
+            ("filename", "evil\"\r\nX-Injected:1/sub.yaml"),
+        ])
+        .await;
+        assert_eq!(clash_list.status(), StatusCode::OK);
+        let disp = clash_list
+            .headers()
+            .get(header::CONTENT_DISPOSITION)
+            .and_then(|v| v.to_str().ok())
+            .unwrap()
+            .to_owned();
+        assert!(!disp.contains('\r') && !disp.contains('\n') && !disp.contains('/'));
+        assert!(disp.starts_with("attachment; filename=\""));
+        let body = to_bytes(clash_list.into_body(), 1024 * 1024).await.unwrap();
+        let doc: serde_yaml::Value = serde_yaml::from_slice(&body).unwrap();
+        assert_eq!(doc["proxies"].as_sequence().unwrap().len(), 1);
+        assert_eq!(doc["proxies"][0]["name"], "HongKong-Alpha");
+        assert!(doc.get("rules").is_none());
+
+        // singbox list=true -> no generated rules
+        let sb_list = call(&[
+            ("target", "singbox"),
+            ("url", sources),
+            ("config", "file:///ACL4SSR_NoRule.ini"),
+            ("list", "true"),
+        ])
+        .await;
+        assert_eq!(sb_list.status(), StatusCode::OK);
+        let sb_doc: Value =
+            serde_json::from_slice(&to_bytes(sb_list.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert!(sb_doc["route"]["rules"].as_array().unwrap().is_empty());
+
+        // invalid regex -> 400 Bad Request
+        for (k, v) in [
+            ("include", "[unclosed"),
+            ("exclude", "(bad"),
+            ("rename", "[bad@x"),
+        ] {
+            let bad = call(&[("target", "mixed"), ("url", sources), (k, v)]).await;
+            assert_eq!(bad.status(), StatusCode::BAD_REQUEST, "param {k}={v}");
+        }
+    }
+
+    #[tokio::test]
+    async fn subconverter_accepts_every_input_subscription_format_over_http() {
+        let b64_uri = "trojan://pw@b64.example.com:443#B64-Node";
+        let b64 = {
+            use std::io::Write as _;
+            let _ = std::io::sink().write(&[]);
+            // Simple base64 via existing export helper
+            let p = easysub_core::parser::parse_node(b64_uri, 0).unwrap();
+            easysub_core::export::to_v2ray_base64(&[p], false, false)
+        };
+        let fixtures = vec![
+            ("/surge", "[Proxy]\nSG = ss, sg.example.com, 8388, encrypt-method=aes-128-gcm, password=pw\n"),
+            ("/quanx", "[server_local]\nshadowsocks=qx.example.com:8388, method=aes-256-gcm, password=pw, tag=QX\n"),
+            ("/loon", "[Proxy]\nLN = Shadowsocks, ln.example.com, 8388, aes-256-gcm, \"pw\"\n"),
+            ("/v2ray", r#"{"outbounds":[{"tag":"V2","protocol":"shadowsocks","settings":{"servers":[{"address":"v2.example.com","port":8388,"method":"aes-128-gcm","password":"pw"}]}}]}"#),
+            ("/sip008", r#"{"version":1,"servers":[{"remarks":"SIP","server":"sip.example.com","server_port":8388,"method":"aes-128-gcm","password":"pw"}]}"#),
+            ("/yaml-list", "- { name: YL, type: ss, server: yl.example.com, port: 8388, cipher: aes-128-gcm, password: pw }\n"),
+            ("/b64", b64.as_str()),
+        ];
+
+        let mut r = Router::new();
+        for (path, body) in &fixtures {
+            let text = (*body).to_owned();
+            r = r.route(path, get(move || async move { text.clone() }));
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, r).await.unwrap();
+        });
+
+        let app = router(AppState::new(Arc::new(fixture_config())).unwrap());
+        for (path, _) in &fixtures {
+            for target in ["clash", "singbox"] {
+                let qs = url::form_urlencoded::Serializer::new(String::new())
+                    .append_pair("target", target)
+                    .append_pair("url", &format!("http://{addr}{path}"))
+                    .finish();
+                let resp = app
+                    .clone()
+                    .oneshot(
+                        Request::builder()
+                            .uri(format!("/sub?{qs}"))
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(resp.status(), StatusCode::OK, "path={path} target={target}");
+            }
+        }
+        server.abort();
     }
 }

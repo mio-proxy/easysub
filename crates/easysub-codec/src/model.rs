@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "lowercase")]
 pub enum ProxyKind {
     Shadowsocks,
+    ShadowsocksR,
     Vmess,
     Vless,
     Trojan,
@@ -16,13 +17,17 @@ pub enum ProxyKind {
     Wireguard,
     Tuic,
     Anytls,
+    Hysteria,
     Hysteria2,
+    Ssh,
+    ShadowTls,
 }
 
 impl ProxyKind {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Shadowsocks => "Shadowsocks",
+            Self::ShadowsocksR => "ShadowsocksR",
             Self::Vmess => "VMess",
             Self::Vless => "VLESS",
             Self::Trojan => "Trojan",
@@ -33,7 +38,10 @@ impl ProxyKind {
             Self::Wireguard => "WireGuard",
             Self::Tuic => "TUIC",
             Self::Anytls => "AnyTLS",
+            Self::Hysteria => "Hysteria",
             Self::Hysteria2 => "Hysteria2",
+            Self::Ssh => "SSH",
+            Self::ShadowTls => "ShadowTLS",
         }
     }
 }
@@ -90,6 +98,13 @@ pub struct Proxy {
     pub snell_version: Option<u16>,
     pub wireguard_address: Vec<String>,
     pub private_key: String,
+    pub private_key_passphrase: String,
+    pub host_key: Vec<String>,
+    pub host_key_algorithms: Vec<String>,
+    pub protocol: String,
+    pub protocol_param: String,
+    pub obfs_param: String,
+    pub shadowtls_version: Option<u16>,
     pub pre_shared_key: String,
     pub allowed_ips: Vec<String>,
     pub dns_servers: Vec<String>,
@@ -151,6 +166,13 @@ impl Proxy {
             snell_version: None,
             wireguard_address: Vec::new(),
             private_key: String::new(),
+            private_key_passphrase: String::new(),
+            host_key: Vec::new(),
+            host_key_algorithms: Vec::new(),
+            protocol: String::new(),
+            protocol_param: String::new(),
+            obfs_param: String::new(),
+            shadowtls_version: None,
             pre_shared_key: String::new(),
             allowed_ips: vec!["0.0.0.0/0".into(), "::/0".into()],
             dns_servers: Vec::new(),
@@ -168,7 +190,7 @@ pub enum RuleBehavior {
 }
 
 /// Parses bandwidth values such as `"100"`, `"100 Mbps"`, or `"1 Gbps"` into Mbps.
-pub(crate) fn parse_bandwidth_mbps(value: &str) -> Option<u32> {
+pub fn parse_bandwidth_mbps(value: &str) -> Option<u32> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return None;

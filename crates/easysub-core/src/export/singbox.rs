@@ -13,6 +13,8 @@ use crate::{
     rules::{RuleLine, parse_common_rules_filtered},
 };
 
+use easysub_codec::export::normalize_port_range;
+
 use super::prepare_nodes;
 
 const DNS_PROXY_DETOUR_PLACEHOLDER: &str = "__DNS_PROXY_DETOUR__";
@@ -100,9 +102,7 @@ pub fn to_singbox_full_with_options(
     options: &SingboxExportOptions,
 ) -> Result<String> {
     let mut nodes = prepare_nodes(nodes, append_type, sort);
-    if nodes.iter().any(|node| node.kind == ProxyKind::Snell) {
-        nodes.retain(|node| node.kind != ProxyKind::Snell);
-    }
+    nodes.retain(|node| !matches!(node.kind, ProxyKind::Snell | ProxyKind::ShadowsocksR));
     let mut outbounds = vec![
         json!({"type": "direct", "tag": "DIRECT"}),
         json!({"type": "block", "tag": "REJECT"}),
@@ -111,7 +111,7 @@ pub fn to_singbox_full_with_options(
         nodes
             .iter()
             .filter(|node| node.kind != ProxyKind::Wireguard)
-            .map(proxy_value),
+            .map(easysub_codec::export::singbox_outbound_value),
     );
     if groups.is_empty() {
         let names: Vec<_> = nodes
@@ -189,7 +189,7 @@ pub fn to_singbox_full_with_options(
         nodes
             .iter()
             .filter(|node| node.kind == ProxyKind::Wireguard)
-            .map(wireguard_value),
+            .map(easysub_codec::export::singbox_wireguard_endpoint_value),
     );
     if !endpoints.is_empty() {
         object.insert("endpoints".into(), Value::Array(endpoints));
@@ -509,40 +509,6 @@ fn push_singbox_rule(rules: &mut Vec<Value>, field: &'static str, value: Value, 
     }
 }
 
-fn normalize_port_range(value: &str) -> Option<String> {
-    let normalized = if value.contains(':') {
-        value.to_owned()
-    } else {
-        value.replacen('-', ":", 1)
-    };
-    let (start, end) = normalized.split_once(':')?;
-    if start.is_empty() && end.is_empty() {
-        return None;
-    }
-    if (!start.is_empty() && start.parse::<u16>().is_err())
-        || (!end.is_empty() && end.parse::<u16>().is_err())
-    {
-        return None;
-    }
-    Some(normalized)
-}
-
-fn format_singbox_server_ports(ports: &str) -> Vec<String> {
-    ports
-        .split(',')
-        .map(str::trim)
-        .filter(|entry| !entry.is_empty())
-        .filter_map(|entry| {
-            if entry.contains(':') || entry.contains('-') {
-                normalize_port_range(entry)
-            } else {
-                let port = entry.parse::<u16>().ok().filter(|&p| p > 0)?;
-                Some(format!("{port}:{port}"))
-            }
-        })
-        .collect()
-}
-
 fn finish_rule(rule: &mut Map<String, Value>, outbound: &str) {
     rule.insert("action".into(), "route".into());
     rule.insert("outbound".into(), outbound.into());
@@ -562,233 +528,6 @@ fn format_ruleset_interval(seconds: u64) -> String {
         format!("{}m", seconds / 60)
     } else {
         format!("{seconds}s")
-    }
-}
-
-fn proxy_value(proxy: &Proxy) -> Value {
-    let mut object = Map::new();
-    insert(&mut object, "tag", &proxy.name);
-    insert(&mut object, "server", &proxy.server);
-    object.insert("server_port".into(), proxy.port.into());
-    match proxy.kind {
-        ProxyKind::Shadowsocks => {
-            insert(&mut object, "type", "shadowsocks");
-            insert(&mut object, "method", &proxy.method);
-            insert(&mut object, "password", &proxy.password);
-            insert_nonempty(&mut object, "plugin", &proxy.plugin);
-            insert_nonempty(&mut object, "plugin_opts", &proxy.plugin_opts);
-        }
-        ProxyKind::Vmess => {
-            insert(&mut object, "type", "vmess");
-            insert(&mut object, "uuid", &proxy.uuid);
-            object.insert("alter_id".into(), proxy.alter_id.into());
-            insert(
-                &mut object,
-                "security",
-                if proxy.method.is_empty() {
-                    "auto"
-                } else {
-                    &proxy.method
-                },
-            );
-            add_transport(&mut object, proxy);
-            add_tls(&mut object, proxy);
-        }
-        ProxyKind::Vless => {
-            insert(&mut object, "type", "vless");
-            insert(&mut object, "uuid", &proxy.uuid);
-            insert_nonempty(&mut object, "flow", &proxy.flow);
-            add_transport(&mut object, proxy);
-            add_tls(&mut object, proxy);
-        }
-        ProxyKind::Trojan => {
-            insert(&mut object, "type", "trojan");
-            insert(&mut object, "password", &proxy.password);
-            add_transport(&mut object, proxy);
-            add_tls(&mut object, proxy);
-        }
-        ProxyKind::Tuic => {
-            insert(&mut object, "type", "tuic");
-            insert(&mut object, "uuid", &proxy.uuid);
-            insert(&mut object, "password", &proxy.password);
-            insert_nonempty(&mut object, "congestion_control", &proxy.congestion_control);
-            insert_nonempty(&mut object, "udp_relay_mode", &proxy.udp_relay_mode);
-            insert_nonempty(&mut object, "heartbeat", &proxy.heartbeat_interval);
-            add_tls(&mut object, proxy);
-        }
-        ProxyKind::Anytls => {
-            insert(&mut object, "type", "anytls");
-            insert(&mut object, "password", &proxy.password);
-            add_tls(&mut object, proxy);
-            insert_duration(
-                &mut object,
-                "idle_session_check_interval",
-                proxy.idle_session_check_interval,
-            );
-            insert_duration(
-                &mut object,
-                "idle_session_timeout",
-                proxy.idle_session_timeout,
-            );
-            if let Some(value) = proxy.min_idle_session {
-                object.insert("min_idle_session".into(), value.into());
-            }
-        }
-        ProxyKind::Hysteria2 => {
-            insert(&mut object, "type", "hysteria2");
-            insert(&mut object, "password", &proxy.password);
-            let server_ports = format_singbox_server_ports(&proxy.ports);
-            if !server_ports.is_empty() {
-                object.remove("server_port");
-                object.insert("server_ports".into(), json!(server_ports));
-            }
-            if !proxy.obfs.is_empty() {
-                object.insert(
-                    "obfs".into(),
-                    json!({"type": proxy.obfs, "password": proxy.obfs_password}),
-                );
-            }
-            if let Some(value) = proxy.up_mbps {
-                object.insert("up_mbps".into(), value.into());
-            }
-            if let Some(value) = proxy.down_mbps {
-                object.insert("down_mbps".into(), value.into());
-            }
-            if let Some(value) = proxy.hop_interval {
-                insert(&mut object, "hop_interval", &format!("{value}s"));
-            }
-            add_tls(&mut object, proxy);
-        }
-        ProxyKind::Http | ProxyKind::Https => {
-            insert(&mut object, "type", "http");
-            insert_nonempty(&mut object, "username", &proxy.username);
-            insert_nonempty(&mut object, "password", &proxy.password);
-            if proxy.kind == ProxyKind::Https {
-                object.insert("tls".into(), json!({"enabled": true}));
-            }
-        }
-        ProxyKind::Socks5 => {
-            insert(&mut object, "type", "socks");
-            object.insert("version".into(), "5".into());
-            insert_nonempty(&mut object, "username", &proxy.username);
-            insert_nonempty(&mut object, "password", &proxy.password);
-        }
-        ProxyKind::Snell => return Value::Null,
-        ProxyKind::Wireguard => insert(&mut object, "type", "wireguard"),
-    }
-    if proxy.udp == Some(false) {
-        insert(&mut object, "network", "tcp");
-    }
-    if let Some(tfo) = proxy.tcp_fast_open {
-        object.insert("tcp_fast_open".into(), tfo.into());
-    }
-    Value::Object(object)
-}
-
-fn wireguard_value(proxy: &Proxy) -> Value {
-    let mut peer = Map::new();
-    insert(&mut peer, "address", &proxy.server);
-    peer.insert("port".into(), proxy.port.into());
-    insert_nonempty(&mut peer, "public_key", &proxy.public_key);
-    insert_nonempty(&mut peer, "pre_shared_key", &proxy.pre_shared_key);
-    if !proxy.allowed_ips.is_empty() {
-        peer.insert("allowed_ips".into(), json!(proxy.allowed_ips));
-    }
-    if let Some(keepalive) = proxy.persistent_keepalive {
-        insert(&mut peer, "persistent_keepalive", &format!("{keepalive}s"));
-    }
-    if !proxy.reserved.is_empty() {
-        peer.insert("reserved".into(), json!(proxy.reserved));
-    }
-
-    let mut endpoint = Map::new();
-    insert(&mut endpoint, "type", "wireguard");
-    insert(&mut endpoint, "tag", &proxy.name);
-    endpoint.insert("address".into(), json!(proxy.wireguard_address));
-    insert_nonempty(&mut endpoint, "private_key", &proxy.private_key);
-    endpoint.insert("peers".into(), Value::Array(vec![Value::Object(peer)]));
-    if let Some(mtu) = proxy.mtu {
-        endpoint.insert("mtu".into(), mtu.into());
-    }
-    Value::Object(endpoint)
-}
-
-fn add_transport(object: &mut Map<String, Value>, proxy: &Proxy) {
-    match proxy.network.as_str() {
-        "ws" => {
-            let mut headers = Map::new();
-            insert_nonempty(&mut headers, "Host", &proxy.host);
-            let path = if proxy.path.is_empty() {
-                "/"
-            } else {
-                &proxy.path
-            };
-            object.insert(
-                "transport".into(),
-                json!({"type": "ws", "path": path, "headers": headers}),
-            );
-        }
-        "grpc" => {
-            object.insert(
-                "transport".into(),
-                json!({"type": "grpc", "service_name": proxy.path}),
-            );
-        }
-        "http" | "h2" => {
-            let mut headers = Map::new();
-            insert_nonempty(&mut headers, "Host", &proxy.host);
-            object.insert(
-                "transport".into(),
-                json!({
-                    "type": "http",
-                    "host": [proxy.host],
-                    "path": proxy.path,
-                    "headers": headers
-                }),
-            );
-        }
-        _ => {}
-    }
-}
-
-fn add_tls(object: &mut Map<String, Value>, proxy: &Proxy) {
-    if !proxy.tls {
-        return;
-    }
-    let mut tls = Map::new();
-    tls.insert("enabled".into(), true.into());
-    insert_nonempty(&mut tls, "server_name", &proxy.server_name);
-    tls.insert(
-        "insecure".into(),
-        proxy.skip_cert_verify.unwrap_or(false).into(),
-    );
-    if !proxy.alpn.is_empty() {
-        tls.insert("alpn".into(), json!(proxy.alpn));
-    } else if proxy.kind == ProxyKind::Trojan {
-        tls.insert("alpn".into(), json!(["h2", "http/1.1"]));
-    }
-    if !proxy.public_key.is_empty() {
-        tls.insert(
-            "reality".into(),
-            json!({"enabled": true, "public_key": proxy.public_key, "short_id": proxy.short_id}),
-        );
-    }
-    object.insert("tls".into(), Value::Object(tls));
-}
-
-fn insert(object: &mut Map<String, Value>, key: &str, value: &str) {
-    object.insert(key.into(), Value::String(value.into()));
-}
-
-fn insert_nonempty(object: &mut Map<String, Value>, key: &str, value: &str) {
-    if !value.is_empty() {
-        insert(object, key, value);
-    }
-}
-
-fn insert_duration(object: &mut Map<String, Value>, key: &str, value: Option<u32>) {
-    if let Some(value) = value {
-        insert(object, key, &format!("{value}s"));
     }
 }
 
