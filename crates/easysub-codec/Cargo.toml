@@ -5,7 +5,7 @@ edition = "2024"
 license = "MIT"
 rust-version = "1.88"
 description = "Lightweight offline proxy subscription codec shared by easysub and mio-proxy"
-repository = "https://github.com/821869798/easysub"
+repository = "https://github.com/mio-proxy/easysub"
 
 [dependencies]
 base64 = "0.22"

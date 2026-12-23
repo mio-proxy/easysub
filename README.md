@@ -26,7 +26,7 @@ GEOIP/GEOSITE 到远程 MRS 的转换。Stash 不支持 inline `payload`，调�
 
 ## 🚀 快速开始
 ### 本地部署
-- 从Release下载对应平台的工具包 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/821869798/easysub)](https://github.com/821869798/easysub/releases)
+- 从Release下载对应平台的工具包 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/mio-proxy/easysub)](https://github.com/mio-proxy/easysub/releases)
 - 解压打开，复制一份pref.example.toml为pref.toml
 - 如果有需求，修改配置内容；如果需要私有化订阅，可以修改private_sub.toml，以及可以在file_share添加共享的文件
 - 运行easysub可执行文件
@@ -49,7 +49,7 @@ GEOIP/GEOSITE 到远程 MRS 的转换。Stash 不支持 inline `payload`，调�
 - macOS x86-64/ARM64 二进制；
 - Windows x86-64 二进制；
 - 每个压缩包对应的 SHA-256；
-- `ghcr.io/821869798/easysub` 多架构容器镜像。
+- `ghcr.io/mio-proxy/easysub` 多架构容器镜像。
 
 正式版本标签（例如 `v0.2.0`）会发布 GitHub 正式版，并更新容器的 `0.2.0`、`0.2`、`0` 和
 `latest` 标签。预发布标签（例如 `v0.2.0-rc.1`、`v0.2.0-beta.1`）会标记为 GitHub
@@ -64,7 +64,7 @@ Prerelease，容器会发布完整版本标签（例如 `0.2.0-rc.1`），不会
 
 ```toml
 [dependencies]
-easysub-core = { git = "https://github.com/821869798/easysub", package = "easysub-core" }
+easysub-core = { git = "https://github.com/mio-proxy/easysub", package = "easysub-core" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 

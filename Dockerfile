@@ -12,7 +12,7 @@ RUN cargo build --locked --release
 
 FROM alpine:latest AS runtime
 
-LABEL maintainer="821869798@qq.com"
+LABEL maintainer="mio-proxy@users.noreply.github.com"
 
 RUN apk add --no-cache ca-certificates \
     && addgroup -S easysub \
